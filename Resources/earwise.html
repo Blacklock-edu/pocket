@@ -388,7 +388,8 @@ const SETTINGS = {
   scales: [{ key: 'dir', label: 'Direction', opts: [['up', 'Up'], ['updown', 'Up & down']] }],
   all: [
     { key: 'sound', label: 'Instrument', opts: Object.entries(INSTR).map(([k, v]) => [k, v.label]).concat([['mix', 'Random']]) },
-    { key: 'auto', label: 'After a right answer', opts: [[true, 'Auto next'], [false, 'Wait']] }
+    { key: 'auto', label: 'After a right answer', opts: [[true, 'Auto next'], [false, 'Wait']] },
+    { key: 'reset', label: 'Between questions', opts: [[false, 'Nothing'], [true, 'Ear reset']] }
   ]
 };
 
@@ -397,7 +398,7 @@ const KEY = 'earwise-v1';
 const perMode = v => Object.fromEntries(Object.keys(MODES).map(m => [m, v()]));
 const fresh = () => ({
   mode: 'notes', best: 0,
-  settings: { notes: { ref: true, range: '1' }, intervals: { dir: 'asc' }, chords: { style: 'block' }, scales: { dir: 'up' }, all: { auto: true, sound: 'piano' } },
+  settings: { notes: { ref: true, range: '1' }, intervals: { dir: 'asc' }, chords: { style: 'block' }, scales: { dir: 'up' }, all: { auto: true, sound: 'piano', reset: false } },
   prog: perMode(() => ({ level: 1, max: 0, recent: [] })),
   stats: perMode(() => ({})),
   days: perMode(() => ({})),
@@ -470,15 +471,30 @@ function stopAll() {
   voices.forEach(g => { g.gain.cancelScheduledValues(now); g.gain.setTargetAtTime(0, now, 0.03); });
   voices = [];
 }
-function playEvents(evts, inst) {
+/* ear reset: a scatter of random pitches over soft noise, so the last answer can't be used as a reference */
+const RESET_LEAD = 1.7;
+function earReset(t) {
+  const insts = Object.keys(INSTR);
+  for (let i = 0; i < 12; i++) tone(rnd(36, 96), t + i * 0.06 + Math.random() * 0.03, 0.18, 0.09, pick(insts));
+  const len = Math.floor(ctx.sampleRate * 1.1), buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), g = ctx.createGain();
+  src.buffer = buf; bp.type = 'bandpass'; bp.Q.value = 0.6;
+  bp.frequency.setValueAtTime(3000, t); bp.frequency.exponentialRampToValueAtTime(400, t + 1);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.12, t + 0.03); g.gain.setTargetAtTime(0, t + 0.15, 0.25);
+  src.connect(bp); bp.connect(g); g.connect(master); src.start(t); src.stop(t + 1.1);
+  voices.push(g);
+}
+function playEvents(evts, inst, lead = 0) {
   audio(); stopAll();
-  const t0 = ctx.currentTime + 0.06;
+  if (lead) earReset(ctx.currentTime + 0.06);
+  const t0 = ctx.currentTime + 0.06 + lead;
   const groups = {};
   evts.forEach(e => (groups[e.t] = (groups[e.t] || 0) + 1));
   let end = 0;
   evts.forEach(e => {
     tone(e.m, t0 + e.t, e.d, 0.32 / Math.sqrt(groups[e.t]), inst);
-    end = Math.max(end, e.t + e.d);
+    end = Math.max(end, lead + e.t + e.d);
   });
   const btn = $('play');
   btn.classList.add('playing');
@@ -535,7 +551,7 @@ function newQuestion() {
   }
   q = nq;
   render();
-  playQuestion();
+  playQuestion(true);
 }
 
 function eventsFor(id, withRef) {
@@ -561,11 +577,12 @@ function eventsFor(id, withRef) {
   const seq = q.dir === 'updown' ? ns.concat(ns.slice(0, -1).reverse()) : ns;
   return seq.map((m, i) => ({ m, t: i * 0.3, d: i === seq.length - 1 ? 0.9 : 0.34 }));
 }
-function playQuestion() {
+function playQuestion(first) {
   if (!q) return;
+  const lead = first && store.settings.all.reset ? RESET_LEAD : 0;
   /* answer time counts from when the target sound first starts */
-  if (!q.t0) q.t0 = performance.now() + 60 + (q.mode === 'notes' && store.settings.notes.ref ? 1150 : 0);
-  playEvents(eventsFor(q.id, true), q.inst);
+  if (!q.t0) q.t0 = performance.now() + 60 + lead * 1000 + (q.mode === 'notes' && store.settings.notes.ref ? 1150 : 0);
+  playEvents(eventsFor(q.id, true), q.inst, lead);
 }
 
 function describe(id) {
