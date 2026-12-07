@@ -1,0 +1,867 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Earwise</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Young+Serif&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: a practice desk. Main column = listening card + answers; side column = level ladder, progress chart, per-item accuracy. Stacks under 820px. */
+/* Single OLED theme: true-black ground, hairline borders instead of filled panels, keys dimmed to avoid glare. */
+:root {
+  --bg: #000000;
+  --surface: #000000;
+  --surface-2: #0B0C10;
+  --ink: #FFFFFF;
+  --muted: #A7AFBC;
+  --line: #2E323B;
+  --grid: #1C1F25;
+  --accent: #8E9CFF;
+  --accent-soft: #171C3A;
+  --on-accent: #05071A;
+  --good: #4CC184;
+  --good-soft: #0A1F15;
+  --bad: #FF7B6C;
+  --bad-soft: #24100E;
+  --flash: #FFFFFF;
+  --flash-ink: #000000;
+  --key-w: #C4C8CF;
+  --key-w-ink: #15181E;
+  --key-w-edge: #000000;
+  --key-b: #000000;
+  --key-b-ink: #8A93A2;
+  color-scheme: dark;
+  --font-display: "Young Serif", Georgia, "Times New Roman", serif;
+  --font-body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --r: 14px;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 1000px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+
+/* header */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.brand { display: flex; align-items: baseline; gap: 10px; }
+.brand h1 { font-family: var(--font-display); font-weight: 400; font-size: 30px; margin: 0; letter-spacing: -0.01em; }
+.brand span { color: var(--muted); font-size: 13px; }
+.tally { display: flex; gap: 18px; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 13px; }
+.tally div { display: flex; flex-direction: column; align-items: flex-end; }
+.tally b { font-size: 18px; font-weight: 600; }
+.tally small { color: var(--muted); text-transform: uppercase; letter-spacing: .08em; font-size: 10px; font-family: var(--font-body); }
+
+/* mode tabs */
+.tabs { display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 4px; width: fit-content; max-width: 100%; overflow-x: auto; }
+.tabs button { border: 0; background: transparent; padding: 8px 18px; border-radius: 999px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.tabs button[aria-selected="true"] { background: var(--ink); color: var(--bg); }
+
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+@media (max-width: 820px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* listening card */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 22px; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); font-weight: 600; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.chip { background: var(--flash); color: var(--flash-ink); border-radius: 999px; padding: 1px 8px; letter-spacing: .06em; }
+.stage { display: flex; align-items: center; gap: 22px; }
+.play {
+  position: relative; flex: none; width: 88px; height: 88px; border-radius: 50%; border: 0;
+  background: #FFFFFF; color: #000000; display: grid; place-items: center;
+}
+.play svg { width: 34px; height: 34px; fill: currentColor; }
+.play::before, .play::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #FFFFFF; opacity: 0; pointer-events: none; }
+.play.playing::before { animation: ripple 1.2s ease-out infinite; }
+.play.playing::after { animation: ripple 1.2s ease-out .6s infinite; }
+@keyframes ripple { from { transform: scale(1); opacity: .7; } to { transform: scale(1.7); opacity: 0; } }
+.prompt { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.prompt h2 { font-family: var(--font-display); font-weight: 400; font-size: 26px; line-height: 1.2; margin: 0; text-wrap: balance; }
+.prompt p { margin: 0; color: var(--muted); }
+.prompt .detail { font-family: var(--font-mono); font-size: 13px; color: var(--ink); }
+.prompt.good h2 { color: var(--good); }
+.notechip { display: inline-block; min-width: 1.6em; padding: 0 .3em; border-radius: 6px; text-align: center; line-height: 1.35; font-family: var(--font-body); font-weight: 700; vertical-align: .05em; }
+.prompt.bad h2 { color: var(--bad); }
+
+.actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.btn { border: 1px solid var(--line); background: var(--surface-2); padding: 9px 16px; border-radius: 10px; font-weight: 500; }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.btn:disabled { opacity: .45; cursor: default; }
+.kbd { font-family: var(--font-mono); font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
+.btn.primary .kbd { color: inherit; border-color: currentColor; opacity: .7; }
+.hint { color: var(--muted); font-size: 13px; margin-left: auto; }
+
+/* settings */
+.settings { display: flex; flex-wrap: wrap; gap: 14px 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+.setting { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; }
+.setting > span { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); font-weight: 600; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; max-width: 100%; }
+.seg button { border: 0; background: var(--surface); padding: 6px 12px; font-size: 13px; color: var(--muted); flex: 1 0 auto; }
+.seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--ink); font-weight: 600; }
+
+/* pressed-letter flash */
+.lbl { display: inline-block; padding: 1px 6px; border-radius: 6px; }
+.lbl.pop { animation: pop .55s ease-out; }
+@keyframes pop {
+  0% { background: var(--pop-bg, var(--flash)); color: var(--pop-ink, var(--flash-ink)); transform: scale(1.35); box-shadow: 0 0 0 4px color-mix(in srgb, var(--pop-bg, var(--flash)) 45%, transparent); }
+  45% { background: var(--pop-bg, var(--flash)); color: var(--pop-ink, var(--flash-ink)); transform: scale(1.12); }
+  100% { background: transparent; transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+
+/* answer options */
+.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.opt {
+  position: relative; text-align: left; border: 1px solid var(--line); background: var(--surface-2); border-radius: 11px;
+  padding: 12px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 64px; transition: transform .08s;
+}
+.opt:active { transform: scale(.98); }
+.opt .lbl { font-weight: 600; font-size: 15px; margin-left: -6px; }
+.opt small { color: var(--muted); font-family: var(--font-mono); font-size: 12px; }
+.opt .kbd { position: absolute; top: 8px; right: 8px; }
+.opt.is-correct { background: var(--good-soft); border-color: var(--good); }
+.opt.is-wrong { background: var(--bad-soft); border-color: var(--bad); }
+.opt:disabled { opacity: .3; cursor: default; }
+
+/* piano */
+.piano { position: relative; display: flex; height: 190px; max-width: 560px; width: 100%; margin: 0 auto; user-select: none; -webkit-user-select: none; }
+.wk {
+  flex: 1; border: 1px solid var(--key-w-edge); border-left-width: 0; background: var(--key-w); color: var(--key-w-ink);
+  position: relative; border-radius: 0 0 8px 8px; display: flex; align-items: flex-end; justify-content: center; padding: 0 0 20px;
+  font-weight: 600; font-size: 15px;
+}
+.wk:first-child { border-left-width: 1px; }
+.bk {
+  position: absolute; top: 0; width: 9.5%; height: 60%; transform: translateX(-50%); border: 0; border-radius: 0 0 6px 6px;
+  background: var(--key-b); color: var(--key-b-ink); display: flex; align-items: flex-end; justify-content: center;
+  padding: 0 0 14px; font-size: 11px; font-weight: 600; z-index: 2;
+}
+.bk .lbl { padding: 1px 3px; }
+.wk:disabled { background: color-mix(in srgb, var(--key-w) 62%, var(--line)); color: color-mix(in srgb, var(--key-w-ink) 35%, transparent); cursor: default; }
+.bk:disabled { background: color-mix(in srgb, var(--key-b) 72%, var(--line)); color: transparent; cursor: default; }
+/* right/wrong marks on keys use shape and pattern, never red or green */
+.wk.is-correct { box-shadow: inset 0 0 0 4px var(--key-b); }
+.bk.is-correct { box-shadow: inset 0 0 0 3px var(--key-w); }
+.wk.is-wrong { background: repeating-linear-gradient(135deg, var(--key-w) 0 6px, color-mix(in srgb, var(--key-b) 22%, var(--key-w)) 6px 8px); }
+.bk.is-wrong { background: repeating-linear-gradient(135deg, var(--key-b) 0 5px, color-mix(in srgb, var(--key-w) 30%, var(--key-b)) 5px 7px); }
+.wk.is-correct::before, .bk.is-correct::before, .wk.is-wrong::before, .bk.is-wrong::before {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%); font-size: 17px; line-height: 1; font-weight: 600;
+}
+.wk.is-correct::before, .bk.is-correct::before { content: "✓"; }
+.wk.is-wrong::before, .bk.is-wrong::before { content: "✕"; }
+.bk.is-correct::before, .bk.is-wrong::before { top: 7px; font-size: 13px; }
+.meter { position: absolute; left: 22%; right: 22%; bottom: 8px; height: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 16%, transparent); overflow: hidden; }
+.meter i { display: block; height: 100%; background: currentColor; opacity: .55; border-radius: 2px; }
+.bk .meter { left: 18%; right: 18%; bottom: 6px; height: 3px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+.wk:active:not(:disabled) { background: color-mix(in srgb, var(--key-w) 85%, var(--line)); }
+
+/* keys always wear their note colour (--kc); state only changes the shade */
+.piano .wk, .piano .bk { background: var(--kc); color: var(--ki); font-weight: 700; }
+.piano .wk { border-color: #000; border-width: 2px; border-left-width: 0; }
+.piano .wk:first-child { border-left-width: 2px; }
+.piano .bk { box-shadow: 0 0 0 3px #000; height: 58%; }
+.piano .wk:hover:not(:disabled), .piano .bk:hover:not(:disabled) { filter: brightness(1.15) saturate(1.1); }
+.piano .wk:active:not(:disabled), .piano .bk:active:not(:disabled) { filter: brightness(1.3); }
+.piano .wk:disabled, .piano .bk:disabled { background: color-mix(in srgb, var(--kc) 20%, #000); color: color-mix(in srgb, var(--kc) 70%, #000); filter: none; }
+.piano .wk.is-correct { box-shadow: inset 0 0 0 5px #fff; }
+.piano .bk.is-correct { box-shadow: inset 0 0 0 3px #fff, 0 0 0 3px #000; }
+.piano .wk.is-wrong { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--kc) 30%, #000) 0 6px, color-mix(in srgb, var(--kc) 60%, #000) 6px 9px); color: #fff; }
+.piano .bk.is-wrong { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--kc) 25%, #000) 0 5px, color-mix(in srgb, var(--kc) 55%, #000) 5px 8px); color: #fff; }
+/* keys are already coloured: the pressed-letter flash on them is plain yellow with a black ring so it shows on every key */
+.piano .lbl.pop { animation-name: popk; }
+@keyframes popk {
+  0% { background: var(--flash); color: var(--flash-ink); transform: scale(1.4); box-shadow: 0 0 0 2px #000, 0 0 0 5px var(--flash); }
+  50% { background: var(--flash); color: var(--flash-ink); transform: scale(1.15); box-shadow: 0 0 0 2px #000; }
+  100% { background: transparent; transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+
+/* side column */
+.side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.panel h3 { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: 19px; }
+.panel h4 { margin: 6px 0 0; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); font-weight: 600; }
+.levels { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.lv { border: 1px solid var(--line); background: var(--surface-2); border-radius: 8px; padding: 6px 0; font-family: var(--font-mono); font-weight: 600; font-size: 14px; }
+.lv.passed { border-color: var(--good); color: var(--good); }
+.lv[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+.lvl-note { font-size: 13px; color: var(--muted); margin: 0; }
+.dots { display: flex; gap: 5px; }
+.dots i { width: 100%; height: 8px; border-radius: 4px; background: var(--line); }
+.dots i.y { background: var(--good); }
+.dots i.n { background: var(--bad); }
+
+/* chart */
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.chart .ax { font-family: var(--font-mono); font-size: 10px; fill: var(--muted); }
+.chart .val { font-family: var(--font-mono); font-size: 11px; font-weight: 600; fill: var(--ink); }
+.tip {
+  position: absolute; top: 0; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 12px; line-height: 1.35;
+  padding: 6px 9px; border-radius: 8px; white-space: nowrap; transform: translate(-50%, -100%); font-variant-numeric: tabular-nums;
+}
+.tip b { font-family: var(--font-mono); }
+.caption { font-size: 13px; color: var(--muted); margin: 0; }
+
+.acc { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.acc li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; font-size: 13px; }
+.acc .bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; border: 1px solid var(--line); }
+.acc .bar span { display: block; height: 100%; background: var(--accent); }
+.acc .bar span.low { background: var(--bad); }
+.acc .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+.conf { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.conf li { display: flex; justify-content: space-between; gap: 10px; }
+.conf .num { font-family: var(--font-mono); color: var(--muted); font-size: 12px; }
+.empty { color: var(--muted); font-size: 13px; margin: 0; }
+.reset { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.linkbtn { border: 0; background: none; color: var(--muted); text-decoration: underline; padding: 0; font-size: 13px; }
+.linkbtn.danger { color: var(--bad); }
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 20px);
+  background: var(--ink); color: var(--bg); padding: 12px 18px; border-radius: 12px; font-weight: 500; opacity: 0;
+  transition: opacity .25s, transform .25s; pointer-events: none; max-width: calc(100% - 32px); text-align: center; z-index: 20;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (max-width: 520px) {
+  .stage { flex-direction: column; align-items: flex-start; gap: 14px; }
+  .prompt h2 { font-size: 22px; }
+  .piano { height: 160px; }
+  .hint { margin-left: 0; width: 100%; }
+  .tally { gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .play.playing::before, .play.playing::after { animation: none; opacity: .5; }
+  .toast, .opt { transition: none; }
+  @keyframes pop { 0%, 60% { background: var(--pop-bg, var(--flash)); color: var(--pop-ink, var(--flash-ink)); } 100% { background: transparent; } }
+}
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><h1>Earwise</h1><span>ear training</span></div>
+    <div class="tally" aria-label="Session score">
+      <div><b id="t-score">0/0</b><small>Session</small></div>
+      <div><b id="t-streak">0</b><small>Streak</small></div>
+      <div><b id="t-best">0</b><small>Best</small></div>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" id="tabs" aria-label="Exercise"></nav>
+
+  <div class="grid">
+    <main class="card">
+      <div class="eyebrow" id="eyebrow">Notes · Level 1</div>
+      <div class="stage">
+        <button class="play" id="play" aria-label="Play sound">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>
+        </button>
+        <div class="prompt" id="prompt" aria-live="polite"></div>
+      </div>
+      <div id="answers"></div>
+      <div class="actions">
+        <button class="btn" id="replay" disabled>Replay <span class="kbd">Space</span></button>
+        <button class="btn primary" id="next">Start <span class="kbd">Enter</span></button>
+        <span class="hint" id="hint"></span>
+      </div>
+      <div class="settings" id="settings"></div>
+    </main>
+
+    <aside class="side">
+      <section class="panel">
+        <h3>Level</h3>
+        <div class="levels" id="levels"></div>
+        <p class="lvl-note" id="lvl-note"></p>
+        <div class="dots" id="dots" aria-label="Last 10 answers at this level"></div>
+      </section>
+      <section class="panel">
+        <h3>Progress</h3>
+        <h4>Accuracy per day</h4>
+        <div class="chart" id="chart"></div>
+        <h4>Average answer time</h4>
+        <div class="chart" id="chart2"></div>
+        <p class="caption" id="chart-cap"></p>
+      </section>
+      <section class="panel">
+        <h3>Accuracy</h3>
+        <ul class="acc" id="acc"></ul>
+        <h4>Most confused</h4>
+        <ul class="conf" id="conf"></ul>
+        <div class="reset" id="reset"></div>
+      </section>
+    </aside>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(() => {
+const NN = ['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
+const nameOf = m => NN[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const $ = id => document.getElementById(id);
+
+/* ---------- content ---------- */
+const MODES = {
+  notes: {
+    label: 'Notes', noun: 'note', ask: 'Which note is this?',
+    items: NN.map((n, i) => ({ id: String(i), label: n })),
+    levels: [['0','7'], ['0','4','7'], ['0','2','4','7','9'], ['0','2','4','5','7','9','11'],
+             ['0','2','4','5','6','7','9','10','11'], NN.map((_, i) => String(i))]
+  },
+  intervals: {
+    label: 'Intervals', noun: 'interval', ask: 'Which interval is this?',
+    items: [
+      ['m2','Minor 2nd',1],['M2','Major 2nd',2],['m3','Minor 3rd',3],['M3','Major 3rd',4],['P4','Perfect 4th',5],['TT','Tritone',6],
+      ['P5','Perfect 5th',7],['m6','Minor 6th',8],['M6','Major 6th',9],['m7','Minor 7th',10],['M7','Major 7th',11],['P8','Octave',12]
+    ].map(([id, label, semis]) => ({ id, label, sub: id + ' · ' + semis + ' st', semis })),
+    levels: [['P4','P5','P8'], ['m3','M3','P4','P5','P8'], ['M2','m3','M3','P4','P5','M6','P8'],
+             ['m2','M2','m3','M3','P4','P5','m6','M6','P8'], ['m2','M2','m3','M3','P4','P5','m6','M6','m7','M7','P8'],
+             ['m2','M2','m3','M3','P4','TT','P5','m6','M6','m7','M7','P8']]
+  },
+  chords: {
+    label: 'Chords', noun: 'chord', ask: 'Which chord quality is this?',
+    items: [
+      ['maj','Major',[0,4,7]],['min','Minor',[0,3,7]],['dim','Diminished',[0,3,6]],['aug','Augmented',[0,4,8]],
+      ['sus2','Sus2',[0,2,7]],['sus4','Sus4',[0,5,7]],['dom7','Dominant 7',[0,4,7,10]],['maj7','Major 7',[0,4,7,11]],
+      ['min7','Minor 7',[0,3,7,10]],['m7b5','Half-diminished',[0,3,6,10]],['dim7','Diminished 7',[0,3,6,9]]
+    ].map(([id, label, ints]) => ({ id, label, ints, sub: ints.join('-') })),
+    levels: [['maj','min'], ['maj','min','dim','aug'], ['maj','min','dim','aug','sus2','sus4'],
+             ['maj','min','dim','aug','sus4','dom7','maj7'], ['maj','min','dim','aug','sus2','sus4','dom7','maj7','min7'],
+             ['maj','min','dim','aug','sus2','sus4','dom7','maj7','min7','m7b5','dim7']]
+  },
+  scales: {
+    label: 'Scales', noun: 'scale', ask: 'Which scale is this?',
+    items: [
+      ['major','Major',[0,2,4,5,7,9,11,12]],['nmin','Natural minor',[0,2,3,5,7,8,10,12]],
+      ['majp','Major pentatonic',[0,2,4,7,9,12]],['minp','Minor pentatonic',[0,3,5,7,10,12]],
+      ['hmin','Harmonic minor',[0,2,3,5,7,8,11,12]],['mmin','Melodic minor',[0,2,3,5,7,9,11,12]],
+      ['dor','Dorian',[0,2,3,5,7,9,10,12]],['mix','Mixolydian',[0,2,4,5,7,9,10,12]],
+      ['lyd','Lydian',[0,2,4,6,7,9,11,12]],['phr','Phrygian',[0,1,3,5,7,8,10,12]],
+      ['blues','Blues',[0,3,5,6,7,10,12]],['loc','Locrian',[0,1,3,5,6,8,10,12]]
+    ].map(([id, label, ints]) => ({ id, label, ints, sub: ints.length - 1 + ' notes' })),
+    levels: [['major','nmin'], ['major','nmin','majp','minp'], ['major','nmin','majp','minp','hmin','mmin'],
+             ['major','nmin','hmin','mmin','dor','mix'], ['major','nmin','dor','mix','lyd','phr'],
+             ['major','nmin','majp','minp','hmin','mmin','dor','mix','lyd','phr','blues','loc']]
+  }
+};
+const itemOf = (mode, id) => MODES[mode].items.find(i => i.id === id);
+
+/* identity colour per answer (no reds or greens); fades toward the plain yellow flash as accuracy rises */
+/* naturals get bright distinct hues; each sharp/flat is a deeper shade of the natural it is named after (C♯→C, E♭→E, F♯→F, A♭→A, B♭→B) */
+/* contrast-checked: every natural takes black text (>= 7:1), every sharp/flat takes white text (>= 5.8:1) */
+const PAL = ['#FF8A1F', '#A34D00', '#FFC21A', '#006A84', '#2ED3F0', '#4D94FF', '#1F3FCC', '#9B82FF', '#7E1CA3', '#D67AFF', '#9E0068', '#FF5CC8'];
+const FLASH = [255, 255, 255];
+function popColor(mode, id) {
+  const i = Math.max(0, MODES[mode].items.findIndex(x => x.id === id));
+  const s = store.stats[mode][id];
+  let k = 1;
+  if (s && s.t >= 5) k = Math.min(1, Math.max(0, (0.95 - s.c / s.t) / 0.35));
+  const hex = PAL[i % PAL.length], c = [1, 3, 5].map(j => parseInt(hex.slice(j, j + 2), 16));
+  const m = c.map((v, j) => Math.round(FLASH[j] + (v - FLASH[j]) * k));
+  const lum = (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255;
+  return { bg: `rgb(${m.join(',')})`, ink: lum < 0.55 ? '#FFFFFF' : '#1E1800', k };
+}
+
+/* ---------- instruments ---------- */
+const saw = n => [0].concat(Array.from({ length: n }, (_, i) => 1 / (i + 1)));
+const INSTR = {
+  piano:   { label: 'Piano',   h: [0, 1, .55, .32, .22, .14, .09, .06, .04, .025], a: .006, tau: .8, sus: 0, rel: .2, lp: [10, 2], chorus: 4 },
+  guitar:  { label: 'Guitar',  h: [0, 1, .8, .55, .42, .3, .22, .15, .1, .07, .05, .03], a: .003, tau: .45, sus: 0, rel: .15, lp: [8, 1.5], chorus: 3 },
+  strings: { label: 'Strings', h: saw(14), a: .12, tau: 3, sus: .85, rel: .3, lp: [5, 5], chorus: 7, vib: true },
+  organ:   { label: 'Organ',   h: [0, 1, .8, 0, .5, 0, .3, 0, .25], a: .012, tau: 5, sus: 1, rel: .07, lp: [12, 12], chorus: 0 },
+  mallet:  { label: 'Mallet',  h: [0, 1, 0, 0, .3, 0, 0, 0, 0, 0, .08], a: .002, tau: .3, sus: 0, rel: .12, lp: [14, 3], chorus: 0 },
+  sine:    { label: 'Sine',    h: [0, 1], a: .02, tau: 1.5, sus: .4, rel: .15, lp: [20, 20], chorus: 0 }
+};
+
+const SETTINGS = {
+  notes: [
+    { key: 'ref', label: 'Reference', opts: [[true, 'Play C first'], [false, 'None']] },
+    { key: 'range', label: 'Range', opts: [['1', '1 octave'], ['3', '3 octaves']] }
+  ],
+  intervals: [{ key: 'dir', label: 'Direction', opts: [['asc', 'Up'], ['desc', 'Down'], ['harm', 'Together'], ['mix', 'Mixed']] }],
+  chords: [{ key: 'style', label: 'Playback', opts: [['block', 'Block'], ['arp', 'Arpeggio'], ['both', 'Both']] }],
+  scales: [{ key: 'dir', label: 'Direction', opts: [['up', 'Up'], ['updown', 'Up & down']] }],
+  all: [
+    { key: 'sound', label: 'Instrument', opts: Object.entries(INSTR).map(([k, v]) => [k, v.label]).concat([['mix', 'Random']]) },
+    { key: 'auto', label: 'After a right answer', opts: [[true, 'Auto next'], [false, 'Wait']] }
+  ]
+};
+
+/* ---------- persistence ---------- */
+const KEY = 'earwise-v1';
+const perMode = v => Object.fromEntries(Object.keys(MODES).map(m => [m, v()]));
+const fresh = () => ({
+  mode: 'notes', best: 0,
+  settings: { notes: { ref: true, range: '1' }, intervals: { dir: 'asc' }, chords: { style: 'block' }, scales: { dir: 'up' }, all: { auto: true, sound: 'piano' } },
+  prog: perMode(() => ({ level: 1, max: 0, recent: [] })),
+  stats: perMode(() => ({})),
+  days: perMode(() => ({})),
+  conf: perMode(() => ({}))
+});
+let store = fresh();
+try {
+  const raw = localStorage.getItem(KEY);
+  if (raw) {
+    const s = JSON.parse(raw), f = fresh();
+    store = { ...f, ...s, settings: { ...f.settings } };
+    for (const k of ['prog', 'stats', 'days', 'conf']) store[k] = { ...f[k], ...(s[k] || {}) };
+    for (const k in f.settings) store.settings[k] = { ...f.settings[k], ...(s.settings || {})[k] };
+    if (!MODES[store.mode]) store.mode = 'notes';
+  }
+} catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} };
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+const session = { correct: 0, total: 0, streak: 0 };
+let q = null, autoTimer = 0, playTimer = 0;
+
+/* ---------- audio ---------- */
+let ctx, master, waves = {}, voices = [];
+function audio() {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.ratio.value = 4;
+    master = ctx.createGain(); master.gain.value = 0.9;
+    master.connect(comp); comp.connect(ctx.destination);
+    for (const k in INSTR) { const h = INSTR[k].h; waves[k] = ctx.createPeriodicWave(new Float32Array(h.length), new Float32Array(h)); }
+  }
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
+}
+function tone(midi, t, dur, amp, inst) {
+  const I = INSTR[inst] || INSTR.piano;
+  const f = 440 * Math.pow(2, (midi - 69) / 12);
+  const lf = Math.min(1.6, Math.max(.6, 1 + (60 - midi) * .02));
+  const g = ctx.createGain(), lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(Math.min(f * I.lp[0], 16000), t);
+  if (I.lp[0] !== I.lp[1]) lp.frequency.exponentialRampToValueAtTime(Math.max(f * I.lp[1], 300), t + I.tau * lf);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(amp, t + I.a);
+  g.gain.setTargetAtTime(amp * I.sus, t + I.a, I.tau * lf);
+  const off = t + dur;
+  g.gain.setTargetAtTime(0, off, I.rel);
+  const end = off + I.rel * 8;
+  const detunes = I.chorus ? [0, I.chorus] : [0];
+  detunes.forEach((cents, i) => {
+    const o = ctx.createOscillator();
+    o.setPeriodicWave(waves[inst] || waves.piano); o.frequency.value = f; o.detune.value = cents;
+    if (I.vib) {
+      const lfo = ctx.createOscillator(), depth = ctx.createGain();
+      lfo.frequency.value = 5.4;
+      depth.gain.setValueAtTime(0, t); depth.gain.linearRampToValueAtTime(f * .004, t + .4);
+      lfo.connect(depth); depth.connect(o.frequency); lfo.start(t); lfo.stop(end);
+    }
+    const og = ctx.createGain(); og.gain.value = i ? .35 : 1;
+    o.connect(og); og.connect(lp); o.start(t); o.stop(end);
+  });
+  lp.connect(g); g.connect(master);
+  voices.push(g);
+}
+function stopAll() {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  voices.forEach(g => { g.gain.cancelScheduledValues(now); g.gain.setTargetAtTime(0, now, 0.03); });
+  voices = [];
+}
+function playEvents(evts, inst) {
+  audio(); stopAll();
+  const t0 = ctx.currentTime + 0.06;
+  const groups = {};
+  evts.forEach(e => (groups[e.t] = (groups[e.t] || 0) + 1));
+  let end = 0;
+  evts.forEach(e => {
+    tone(e.m, t0 + e.t, e.d, 0.32 / Math.sqrt(groups[e.t]), inst);
+    end = Math.max(end, e.t + e.d);
+  });
+  const btn = $('play');
+  btn.classList.add('playing');
+  clearTimeout(playTimer);
+  playTimer = setTimeout(() => btn.classList.remove('playing'), (end + 0.3) * 1000);
+}
+const resolveInst = () => { const s = store.settings.all.sound; return s === 'mix' ? pick(Object.keys(INSTR)) : s; };
+
+/* ---------- questions ---------- */
+const pool = () => MODES[store.mode].levels[store.prog[store.mode].level - 1];
+
+function pickId() {
+  const ids = pool(), st = store.stats[store.mode];
+  const cands = ids.length > 2 && q ? ids.filter(i => i !== q.id) : ids;
+  const w = cands.map(id => { const s = st[id]; return s && s.t ? 1 + 2 * (1 - s.c / s.t) : 1.5; });
+  let r = Math.random() * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < cands.length; i++) { r -= w[i]; if (r <= 0) return cands[i]; }
+  return cands[cands.length - 1];
+}
+
+/* confusion pairs inside the current level, both directions merged */
+function confPairs() {
+  const c = store.conf[store.mode], ids = pool(), agg = {};
+  for (const k in c) {
+    const [a, b] = k.split('>');
+    if (!c[k] || !ids.includes(a) || !ids.includes(b)) continue;
+    const key = [a, b].sort().join('|');
+    agg[key] = (agg[key] || 0) + c[k];
+  }
+  return Object.entries(agg).filter(([, n]) => n >= 2).sort((x, y) => y[1] - x[1]).slice(0, 5);
+}
+
+function newQuestion() {
+  clearTimeout(autoTimer);
+  const mode = store.mode, set = store.settings[mode];
+  let id, only = null;
+  const pairs = confPairs();
+  if (pairs.length && Math.random() < 0.3) {
+    let r = Math.random() * pairs.reduce((a, p) => a + p[1], 0), chosen = pairs[0];
+    for (const p of pairs) { r -= p[1]; if (r <= 0) { chosen = p; break; } }
+    only = chosen[0].split('|');
+    id = pick(only);
+  } else id = pickId();
+  const nq = { mode, id, only, drill: !!only, inst: resolveInst(), answered: false, picked: null, correct: null };
+  if (mode === 'notes') {
+    nq.base = ((set.range === '3' ? rnd(3, 5) : 4) + 1) * 12;
+  } else if (mode === 'intervals') {
+    nq.root = rnd(50, 64);
+    nq.dir = set.dir === 'mix' ? pick(['asc', 'desc', 'harm']) : set.dir;
+  } else if (mode === 'chords') {
+    nq.root = rnd(48, 59); nq.style = set.style;
+  } else {
+    nq.root = rnd(55, 62); nq.dir = set.dir;
+  }
+  q = nq;
+  render();
+  playQuestion();
+}
+
+function eventsFor(id, withRef) {
+  const mode = q.mode, it = itemOf(mode, id);
+  if (mode === 'notes') {
+    const m = q.base + Number(id);
+    if (withRef && store.settings.notes.ref) return [{ m: 60, t: 0, d: 0.9 }, { m, t: 1.15, d: 1.3 }];
+    return [{ m, t: 0, d: 1.3 }];
+  }
+  if (mode === 'intervals') {
+    const lo = q.root, hi = lo + it.semis;
+    if (q.dir === 'harm') return [{ m: lo, t: 0, d: 1.6 }, { m: hi, t: 0, d: 1.6 }];
+    const [a, b] = q.dir === 'desc' ? [hi, lo] : [lo, hi];
+    return [{ m: a, t: 0, d: 0.75 }, { m: b, t: 0.8, d: 1.1 }];
+  }
+  if (mode === 'chords') {
+    const ns = it.ints.map(i => q.root + i), out = [];
+    if (q.style !== 'block') ns.forEach((m, i) => out.push({ m, t: i * 0.33, d: 0.4 }));
+    if (q.style !== 'arp') { const t = q.style === 'both' ? ns.length * 0.33 + 0.3 : 0; ns.forEach(m => out.push({ m, t, d: 1.8 })); }
+    return out;
+  }
+  const ns = it.ints.map(i => q.root + i);
+  const seq = q.dir === 'updown' ? ns.concat(ns.slice(0, -1).reverse()) : ns;
+  return seq.map((m, i) => ({ m, t: i * 0.3, d: i === seq.length - 1 ? 0.9 : 0.34 }));
+}
+function playQuestion() {
+  if (!q) return;
+  /* answer time counts from when the target sound first starts */
+  if (!q.t0) q.t0 = performance.now() + 60 + (q.mode === 'notes' && store.settings.notes.ref ? 1150 : 0);
+  playEvents(eventsFor(q.id, true), q.inst);
+}
+
+function describe(id) {
+  const it = itemOf(q.mode, id);
+  if (q.mode === 'notes') return nameOf(q.base + Number(id)) + ' · ' + INSTR[q.inst].label.toLowerCase();
+  if (q.mode === 'intervals') {
+    const lo = q.root, hi = lo + it.semis;
+    if (q.dir === 'harm') return nameOf(lo) + ' + ' + nameOf(hi) + ', together';
+    return q.dir === 'desc' ? nameOf(hi) + ' → ' + nameOf(lo) + ', down' : nameOf(lo) + ' → ' + nameOf(hi) + ', up';
+  }
+  if (q.mode === 'chords') return NN[q.root % 12] + ' ' + it.label.toLowerCase() + ': ' + it.ints.map(i => NN[(q.root + i) % 12]).join(' ');
+  return NN[q.root % 12] + ' ' + it.label.toLowerCase() + ': ' + it.ints.slice(0, -1).map(i => NN[(q.root + i) % 12]).join(' ');
+}
+
+const enabled = id => pool().includes(id) && (!q || q.answered || !q.only || q.only.includes(id));
+
+function answer(id) {
+  if (!q || !enabled(id)) return;
+  if (q.answered) { playEvents(eventsFor(id, false), q.inst); pop(id); return; }
+  q.answered = true; q.picked = id; q.correct = id === q.id;
+  q.rt = q.t0 ? Math.max(0, (performance.now() - q.t0) / 1000) : null;
+  const timed = q.correct && q.rt != null && q.rt < 20;
+  const mode = q.mode, conf = store.conf[mode];
+  session.total++;
+  if (q.correct) { session.correct++; session.streak++; store.best = Math.max(store.best, session.streak); }
+  else session.streak = 0;
+
+  if (q.drill) {
+    /* confusion check: only adjusts the pair's count, so a 2-choice question can't inflate levels or accuracy */
+    const other = q.only.find(x => x !== q.id);
+    if (q.correct) {
+      const k1 = q.id + '>' + other, k2 = other + '>' + q.id;
+      if (conf[k1] > 0) conf[k1]--; else if (conf[k2] > 0) conf[k2]--;
+    } else conf[q.id + '>' + id] = (conf[q.id + '>' + id] || 0) + 1;
+  } else {
+    const st = store.stats[mode], p = store.prog[mode];
+    st[q.id] = st[q.id] || { c: 0, t: 0 };
+    st[q.id].t++; if (q.correct) st[q.id].c++;
+    if (timed) { st[q.id].rs = (st[q.id].rs || 0) + q.rt; st[q.id].rn = (st[q.id].rn || 0) + 1; }
+    const days = store.days[mode], d = today();
+    days[d] = days[d] || { c: 0, t: 0, l: 0 };
+    days[d].t++; if (q.correct) days[d].c++;
+    if (timed) { days[d].rs = (days[d].rs || 0) + q.rt; days[d].rn = (days[d].rn || 0) + 1; }
+    days[d].l = Math.max(days[d].l, p.level);
+    if (!q.correct) conf[q.id + '>' + id] = (conf[q.id + '>' + id] || 0) + 1;
+    p.recent.push(q.correct ? 1 : 0);
+    if (p.recent.length > 10) p.recent = p.recent.slice(-10);
+    if (p.recent.length === 10 && p.recent.reduce((a, b) => a + b, 0) >= 9) {
+      p.max = Math.max(p.max, p.level);
+      if (p.level < 6) {
+        p.level++; p.recent = [];
+        const added = pool().filter(i => !MODES[mode].levels[p.level - 2].includes(i)).map(i => itemOf(mode, i).label);
+        toast('Level ' + p.level + ' unlocked' + (added.length ? '. New: ' + added.join(', ') : ''));
+      } else {
+        p.recent = [];
+        toast('Level 6 passed. You have mastered ' + MODES[mode].label.toLowerCase() + '.');
+      }
+    }
+  }
+  save();
+  if (!q.correct) playEvents(eventsFor(q.id, false), q.inst);
+  render();
+  pop(q.id);
+  if (q.correct && store.settings.all.auto) autoTimer = setTimeout(newQuestion, 1300);
+}
+
+function pop(id) {
+  const el = document.querySelector('#answers [data-id="' + id + '"] .lbl');
+  if (!el) return;
+  const c = popColor(store.mode, id);
+  el.style.setProperty('--pop-bg', c.bg); el.style.setProperty('--pop-ink', c.ink);
+  el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop');
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+/* ---------- render ---------- */
+const h = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const shortDate = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
+
+function render() {
+  const mode = store.mode, M = MODES[mode], p = store.prog[mode], ids = pool();
+  $('t-score').textContent = session.correct + '/' + session.total;
+  $('t-streak').textContent = session.streak;
+  $('t-best').textContent = store.best;
+
+  $('tabs').innerHTML = Object.entries(MODES).map(([k, m]) =>
+    `<button role="tab" id="tab-${k}" data-mode="${k}" aria-selected="${k === mode}">${m.label}</button>`).join('');
+
+  $('eyebrow').innerHTML = h(M.label + ' · Level ' + p.level) + (q && q.drill ? ' <span class="chip">Confusion check</span>' : '');
+
+  const pr = $('prompt');
+  pr.className = 'prompt' + (q && q.answered ? (q.correct ? ' good' : ' bad') : '');
+  if (!q) pr.innerHTML = `<h2>Press play to hear your first ${M.noun}.</h2><p>${ids.length} possible answers at this level.</p>`;
+  else if (!q.answered) {
+    pr.innerHTML = q.drill
+      ? `<h2>${h(itemOf(mode, q.only[0]).label)} or ${h(itemOf(mode, q.only[1]).label)}?</h2><p>You've mixed these two up before. The other answers are greyed out for this one.</p>`
+      : `<h2>${M.ask}</h2><p>Listen as often as you like, then choose.</p>`;
+  } else {
+    const lab = itemOf(mode, q.id).label;
+    const tm = q.rt != null ? ' · ' + q.rt.toFixed(1) + ' s' : '';
+    /* answer name as a square in its note colour, same ink rule as the keys: black on naturals, white on sharps/flats */
+    const ix = M.items.findIndex(x => x.id === q.id) % PAL.length;
+    const nm = `<span class="notechip" style="background:${PAL[ix]};color:${[1, 3, 6, 8, 10].includes(ix) ? '#FFFFFF' : '#000000'}">${h(lab)}</span>`;
+    pr.innerHTML = q.correct
+      ? `<h2>Correct. ${nm}</h2><p class="detail">${h(describe(q.id))}${tm}</p>`
+      : `<h2>It was ${nm}</h2><p class="detail">${h(describe(q.id))} · you chose ${h(itemOf(mode, q.picked).label)}${tm}</p>`;
+  }
+
+  const ans = $('answers');
+  const cls = id => !q || !q.answered ? '' : id === q.id ? ' is-correct' : id === q.picked ? ' is-wrong' : '';
+  const dis = id => enabled(id) ? '' : 'disabled';
+  if (mode === 'notes') {
+    const whites = [0, 2, 4, 5, 7, 9, 11], blacks = [[1, 1], [3, 2], [6, 4], [8, 5], [10, 6]];
+    const ks = store.stats.notes;
+    const meter = pc => { const s = ks[pc]; return s && s.t ? `<span class="meter" aria-hidden="true"><i style="width:${Math.round(100 * s.c / s.t)}%"></i></span>` : ''; };
+    const tip = pc => { const s = ks[pc]; return NN[pc] + (s && s.t ? ', ' + Math.round(100 * s.c / s.t) + '% right' : ''); };
+    const kv = pc => `--kc:${PAL[pc]};--ki:${[1, 3, 6, 8, 10].includes(pc) ? '#FFFFFF' : '#000000'};`;
+    ans.innerHTML = '<div class="piano" id="piano">' +
+      whites.map(pc => `<button class="wk${cls(String(pc))}" data-id="${pc}" style="${kv(pc)}" ${dis(String(pc))} title="${tip(pc)}" aria-label="${tip(pc)}"><span class="lbl">${NN[pc]}</span>${meter(pc)}</button>`).join('') +
+      blacks.map(([pc, pos]) => `<button class="bk${cls(String(pc))}" data-id="${pc}" style="left:${(pos * 100 / 7).toFixed(3)}%;${kv(pc)}" ${dis(String(pc))} title="${tip(pc)}" aria-label="${tip(pc)}"><span class="lbl">${NN[pc]}</span>${meter(pc)}</button>`).join('') +
+      '</div>';
+  } else {
+    ans.innerHTML = '<div class="options">' + ids.map((id, i) => {
+      const it = itemOf(mode, id);
+      const k = i < 9 ? i + 1 : i === 9 ? 0 : '';
+      return `<button class="opt${cls(id)}" data-id="${id}" ${dis(id)}><span class="lbl">${h(it.label)}</span><small>${h(it.sub)}</small>${k !== '' ? `<span class="kbd">${k}</span>` : ''}</button>`;
+    }).join('') + '</div>';
+  }
+
+  $('replay').disabled = !q;
+  $('next').firstChild.textContent = !q ? 'Start ' : q.answered ? 'Next ' : 'Skip ';
+  $('hint').textContent = q && q.answered ? 'Tap any answer to hear it for comparison.' :
+    mode === 'notes' ? 'Keys C D E F G A B also answer.' : 'Number keys answer.';
+
+  const set = store.settings;
+  const seg = (scope, s) => `<div class="setting"><span>${s.label}</span><div class="seg">` +
+    s.opts.map(([v, l]) => `<button data-scope="${scope}" data-key="${s.key}" data-val='${JSON.stringify(v)}' aria-pressed="${set[scope][s.key] === v}">${l}</button>`).join('') + '</div></div>';
+  $('settings').innerHTML = SETTINGS[mode].map(s => seg(mode, s)).join('') + SETTINGS.all.map(s => seg('all', s)).join('');
+
+  $('levels').innerHTML = [1, 2, 3, 4, 5, 6].map(n =>
+    `<button class="lv${n <= p.max ? ' passed' : ''}" data-level="${n}" aria-pressed="${n === p.level}" aria-label="Level ${n}${n <= p.max ? ', passed' : ''}">${n}</button>`).join('');
+  const got = p.recent.reduce((a, b) => a + b, 0);
+  $('lvl-note').textContent = (p.level <= p.max ? 'Passed. ' : '') +
+    'Get 9 of the last 10 right to ' + (p.level < 6 ? 'unlock level ' + (p.level + 1) : 'master this exercise') + '. ' +
+    (p.recent.length ? got + ' of ' + p.recent.length + ' so far.' : '');
+  $('dots').innerHTML = Array.from({ length: 10 }, (_, i) =>
+    `<i class="${p.recent[i] === 1 ? 'y' : p.recent[i] === 0 ? 'n' : ''}"></i>`).join('');
+
+  const st = store.stats[mode];
+  const shown = M.items.filter(it => ids.includes(it.id) || (st[it.id] && st[it.id].t));
+  const anyData = shown.some(it => st[it.id] && st[it.id].t);
+  $('acc').innerHTML = !anyData ? '<li><p class="empty">Answer a few questions to see which ones you miss most.</p></li>' :
+    shown.map(it => {
+      const s = st[it.id] || { c: 0, t: 0 }, pct = s.t ? Math.round(100 * s.c / s.t) : 0;
+      const time = s.rn ? ' · ' + (s.rs / s.rn).toFixed(1) + 's' : '';
+      return `<li><span><i class="sw" style="background:${mode === 'notes' ? PAL[M.items.indexOf(it)] : popColor(mode, it.id).bg}" title="${mode === 'notes' ? 'Key colour' : 'Flash colour (fades as you improve)'}"></i>${h(it.label)}</span><span class="num">${s.t ? pct + '% · ' + s.c + '/' + s.t + time : 'not heard yet'}</span>
+        <div class="bar"><span class="${s.t && pct < 70 ? 'low' : ''}" style="width:${pct}%"></span></div></li>`;
+    }).join('');
+
+  const conf = Object.entries(store.conf[mode]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  $('conf').innerHTML = !conf.length ? '<li><p class="empty">Nothing yet. Pairs you mix up twice or more come back as confusion checks.</p></li>' :
+    conf.map(([k, n]) => { const [a, b] = k.split('>'); return `<li><span>${h(itemOf(mode, a).label)} heard as ${h(itemOf(mode, b).label)}</span><span class="num">×${n}</span></li>`; }).join('');
+
+  renderChart();
+  renderReset(false);
+}
+
+/* one point per practice day (last 14), single series, one y axis */
+const CW = 264, CH = 130;
+function lineChart(el, rows, o) {
+  const L = 34, R = 12, T = 18, B = 24, pw = CW - L - R, ph = CH - T - B;
+  if (!rows.length) { el.innerHTML = `<p class="empty">${o.empty}</p>`; el._pts = []; return; }
+  const x = i => rows.length === 1 ? L + pw / 2 : L + i * pw / (rows.length - 1);
+  const y = v => T + ph * (1 - Math.min(v, o.max) / o.max);
+  const pts = rows.map((r, i) => ({ ...r, x: x(i), y: y(r.v) }));
+  const line = pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join(' ');
+  const last = pts[pts.length - 1];
+  const area = pts.length > 1 ? line + ` L${last.x.toFixed(1)} ${y(0)} L${pts[0].x.toFixed(1)} ${y(0)} Z` : '';
+  const grid = o.ticks.map(v => `<line x1="${L}" x2="${CW - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="1"/>
+      <text class="ax" x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${o.fmt(v)}</text>`).join('');
+  const xl = pts.length > 1
+    ? `<text class="ax" x="${pts[0].x}" y="${CH - 6}" text-anchor="start">${shortDate(pts[0].k)}</text><text class="ax" x="${last.x}" y="${CH - 6}" text-anchor="end">${shortDate(last.k)}</text>`
+    : `<text class="ax" x="${last.x}" y="${CH - 6}" text-anchor="middle">${shortDate(last.k)}</text>`;
+  el.innerHTML = `<svg viewBox="0 0 ${CW} ${CH}" role="img" aria-label="${o.label} for ${pts.length} practice days, latest ${o.fmt(last.v)}">
+    ${grid}
+    ${area ? `<path d="${area}" fill="var(--accent)" fill-opacity=".1"/>` : ''}
+    <line class="xh" x1="0" x2="0" y1="${T}" y2="${y(0)}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="2 3" visibility="hidden"/>
+    <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    ${pts.map((p, i) => `<circle cx="${p.x}" cy="${p.y}" r="${i === pts.length - 1 ? 5 : 4}" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/>`).join('')}
+    <text class="val" x="${last.x}" y="${last.y - 10}" text-anchor="${pts.length > 1 ? 'end' : 'middle'}">${o.fmt(last.v)}</text>
+    ${xl}
+    <rect x="${L - 10}" y="0" width="${pw + 20}" height="${CH}" fill="transparent"/>
+  </svg><div class="tip" hidden></div>`;
+  el._pts = pts;
+}
+function chartHover(el, e) {
+  const svg = el.querySelector('svg'), tip = el.querySelector('.tip'), xh = el.querySelector('.xh');
+  if (!svg || !el._pts || !el._pts.length) return;
+  const r = svg.getBoundingClientRect(), sx = (e.clientX - r.left) * CW / r.width;
+  let best = el._pts[0];
+  for (const p of el._pts) if (Math.abs(p.x - sx) < Math.abs(best.x - sx)) best = p;
+  xh.setAttribute('x1', best.x); xh.setAttribute('x2', best.x); xh.setAttribute('visibility', 'visible');
+  tip.hidden = false; tip.innerHTML = best.tip;
+  tip.style.left = Math.min(Math.max(best.x * r.width / CW, 75), r.width - 75) + 'px';
+  tip.style.top = (best.y * r.height / CH - 10) + 'px';
+}
+['chart', 'chart2'].forEach(id => {
+  const el = $(id);
+  el.addEventListener('pointermove', e => chartHover(el, e));
+  el.addEventListener('pointerdown', e => chartHover(el, e));
+  el.addEventListener('pointerleave', () => {
+    const tip = el.querySelector('.tip'), xh = el.querySelector('.xh');
+    if (tip) tip.hidden = true; if (xh) xh.setAttribute('visibility', 'hidden');
+  });
+});
+
+function renderChart() {
+  const days = store.days[store.mode] || {};
+  const keys = Object.keys(days).filter(k => days[k].t).sort().slice(-14);
+  const acc = keys.map(k => {
+    const d = days[k], v = d.c / d.t;
+    return { k, v, d, tip: `${h(shortDate(k))} · <b>${Math.round(v * 100)}%</b><br>${d.c} of ${d.t} right · level ${d.l || 1}` };
+  });
+  lineChart($('chart'), acc, { max: 1, ticks: [0, .5, 1], fmt: v => Math.round(v * 100) + '%', label: 'Daily accuracy',
+    empty: 'Your daily accuracy shows here from today on, one point for each day you practise.' });
+  const spd = keys.filter(k => days[k].rn).map(k => {
+    const d = days[k], v = d.rs / d.rn;
+    return { k, v, tip: `${h(shortDate(k))} · <b>${v.toFixed(1)} s</b><br>average of ${d.rn} right answers` };
+  });
+  const top = Math.max(3, Math.ceil(Math.max(0, ...spd.map(r => r.v))));
+  lineChart($('chart2'), spd, { max: top, ticks: [0, top / 2, top], fmt: v => (v % 1 ? v.toFixed(1) : v) + 's', label: 'Average answer time',
+    empty: 'Time per right answer shows here, counted from when the sound starts.' });
+  const cap = $('chart-cap');
+  if (!acc.length) { cap.textContent = ''; return; }
+  const first = acc[0], last = acc[acc.length - 1];
+  cap.textContent = acc.length > 1
+    ? `${acc.length} practice days. Accuracy went from ${Math.round(first.v * 100)}% (level ${first.d.l || 1}) to ${Math.round(last.v * 100)}% (level ${last.d.l || 1}); it usually dips right after a level up. Lower answer time is better.`
+    : `Today: ${last.d.c} of ${last.d.t} right. Come back tomorrow to start the trend lines.`;
+}
+
+function renderReset(confirming) {
+  $('reset').innerHTML = confirming
+    ? `<span>Erase all levels and stats?</span><button class="linkbtn danger" id="reset-yes">Erase</button><button class="linkbtn" id="reset-no">Keep</button>`
+    : `<button class="linkbtn" id="reset-ask">Reset progress</button>`;
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.mode) { if (b.dataset.mode !== store.mode) { stopAll(); clearTimeout(autoTimer); store.mode = b.dataset.mode; q = null; save(); render(); } return; }
+  if (b.dataset.level) { store.prog[store.mode].level = +b.dataset.level; store.prog[store.mode].recent = []; q = null; clearTimeout(autoTimer); save(); render(); return; }
+  if (b.dataset.scope) {
+    const scope = b.dataset.scope, key = b.dataset.key;
+    store.settings[scope][key] = JSON.parse(b.dataset.val); save();
+    if (key === 'sound') {
+      const inst = resolveInst();
+      if (q) q.inst = inst;
+      playEvents([{ m: 60, t: 0, d: 0.8 }], inst);
+    } else if (q && !q.answered && scope !== 'all') q = null;
+    render(); return;
+  }
+  if (b.dataset.id !== undefined && b.closest('#answers')) { clearTimeout(autoTimer); answer(b.dataset.id); return; }
+  switch (b.id) {
+    case 'play': if (!q) newQuestion(); else playQuestion(); break;
+    case 'replay': playQuestion(); break;
+    case 'next': newQuestion(); break;
+    case 'reset-ask': renderReset(true); break;
+    case 'reset-no': renderReset(false); break;
+    case 'reset-yes': store = { ...fresh(), mode: store.mode, settings: store.settings }; session.correct = session.total = session.streak = 0; q = null; save(); render(); toast('Progress erased'); break;
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key;
+  if (k === ' ') { e.preventDefault(); if (!q) newQuestion(); else playQuestion(); return; }
+  if (k === 'Enter') { if (document.activeElement && document.activeElement.tagName === 'BUTTON' && document.activeElement.id !== 'next') return; e.preventDefault(); newQuestion(); return; }
+  if (!q) return;
+  if (store.mode === 'notes') {
+    const i = 'cdefgab'.indexOf(k.toLowerCase());
+    if (i >= 0 && k.length === 1) { clearTimeout(autoTimer); answer(String([0, 2, 4, 5, 7, 9, 11][i])); }
+    return;
+  }
+  if (/^[0-9]$/.test(k)) {
+    const idx = k === '0' ? 9 : +k - 1, id = pool()[idx];
+    if (id) { clearTimeout(autoTimer); answer(id); }
+  }
+});
+
+render();
+})();
+</script>

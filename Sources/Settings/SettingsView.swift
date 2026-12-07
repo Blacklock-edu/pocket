@@ -1,0 +1,230 @@
+import SwiftUI
+import WebKit
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @State private var signIn = false
+    @State private var pickCookies = false
+    @State private var confirmWipe = false
+    @State private var musicBytes: Int64 = 0
+    @State private var note: String?
+    private var settings: AppSettings { .shared }
+    private var store: TubeStore { .shared }
+
+    static let accents = ["#FFFFFF", "#8D8D8D", "#E06C75", "#E5C07B", "#98C379", "#56B6C2", "#61AFEF", "#C678DD"]
+
+    var body: some View {
+        @Bindable var s = settings
+        NavigationStack {
+            Form {
+                Section("Appearance") {
+                    HStack(spacing: 10) {
+                        ForEach(Self.accents, id: \.self) { h in
+                            Circle().fill(Color(hex: h)).frame(width: 30, height: 30)
+                                .overlay(Circle().stroke(Color.primary, lineWidth: settings.accentHex == h ? 2 : 0).padding(-3))
+                                .onTapGesture { settings.accentHex = h }
+                        }
+                        ColorPicker("", selection: Binding(get: { settings.accent }, set: { settings.accentHex = $0.hex }), supportsOpacity: false)
+                            .labelsHidden()
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section {
+                    Toggle("Resume on launch", isOn: $s.resume)
+                    Toggle("Smart previous", isOn: $s.smartPrev)
+                } header: { Text("Music") } footer: { Text("Smart previous restarts the song if you're more than 3 seconds in.") }
+
+                Section {
+                    Picker("Default speed", selection: $s.videoSpeed) {
+                        ForEach([0.75, 1, 1.25, 1.5, 1.75, 2] as [Float], id: \.self) { Text(String(format: "%g×", $0)).tag($0) }
+                    }
+                    Toggle("Picture in Picture on swipe home", isOn: $s.autoPiP)
+                    Toggle("Hide watched in Subs", isOn: $s.hideWatched)
+                    Picker("Download quality", selection: $s.downloadQuality) {
+                        ForEach(DownloadQuality.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    NavigationLink("SponsorBlock") { SponsorBlockSettings() }
+                } header: { Text("Videos") } footer: {
+                    Text("Videos keep playing as audio when the screen is off or you leave the app. Lock-screen controls skip ±15 s.")
+                }
+
+                Section {
+                    if store.signedIn {
+                        Label("Signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Toggle("Add to YouTube watch history", isOn: $s.syncHistory)
+                        Button("Sign out", role: .destructive) { store.signOut() }
+                    } else {
+                        Button("Sign in to YouTube") { signIn = true }
+                        Button("Import cookies.txt") { pickCookies = true }
+                    }
+                    NavigationLink("Followed channels (\(store.follows.count))") { FollowsView() }
+                } header: { Text("YouTube account") } footer: {
+                    Text("Signing in gives you your home page and subscriptions feed. Your cookies stay on this iPhone and are only sent to youtube.com. Playback never uses your account. If Google blocks the in-app sign-in, export cookies.txt from a desktop browser and import it here.")
+                }
+
+                Section("Storage") {
+                    LabeledContent("Music", value: fmtBytes(musicBytes))
+                    LabeledContent("Video downloads", value: fmtBytes(Downloads.shared.totalBytes))
+                    Button("Delete all music", role: .destructive) { confirmWipe = true }
+                }
+
+                Section {
+                    NavigationLink("Debug log") { LogView() }
+                    LabeledContent("Version", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") + ")")
+                }
+            }
+            .navigationTitle("Settings")
+            .task { musicBytes = MusicLibrary.shared.totalBytes }
+            .sheet(isPresented: $signIn) { SignInSheet { cookies in store.signIn(cookies: cookies); signIn = false } }
+            .fileImporter(isPresented: $pickCookies, allowedContentTypes: [.plainText, .data]) { r in
+                guard case .success(let u) = r else { return }
+                let scoped = u.startAccessingSecurityScopedResource()
+                defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+                let c = InnerTube.parseCookiesTxt((try? String(contentsOf: u)) ?? "")
+                if c["SAPISID"] != nil || c["__Secure-3PAPISID"] != nil { store.signIn(cookies: c); note = "Signed in from cookies.txt" }
+                else { note = "No YouTube login found in that file" }
+            }
+            .alert(note ?? "", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) { Button("OK") {} }
+            .confirmationDialog("Delete every imported track from this iPhone?", isPresented: $confirmWipe, titleVisibility: .visible) {
+                Button("Delete all music", role: .destructive) {
+                    MusicLibrary.shared.delete(MusicLibrary.shared.tracks)
+                    musicBytes = MusicLibrary.shared.totalBytes
+                }
+            }
+        }
+    }
+}
+
+struct SponsorBlockSettings: View {
+    var body: some View {
+        @Bindable var s = AppSettings.shared
+        Form {
+            Section {
+                ForEach(sbCategories, id: \.id) { c in
+                    Picker(c.label, selection: Binding(get: { s.sb[c.id] ?? c.def }, set: { s.sb[c.id] = $0 })) {
+                        Text("Auto skip").tag(SBMode.skip)
+                        Text("Button").tag(SBMode.button)
+                        Text("Off").tag(SBMode.off)
+                    }
+                }
+            } footer: {
+                Text("Segments come from the community SponsorBlock database. Lookups are k-anonymous: only a 4-character hash prefix of the video id is sent.")
+            }
+        }
+        .navigationTitle("SponsorBlock")
+    }
+}
+
+struct FollowsView: View {
+    @State private var input = ""
+    @State private var busy = false
+    @State private var error: String?
+    @State private var pickCSV = false
+    private var store: TubeStore { .shared }
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    TextField("@handle, channel URL or ID", text: $input)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .onSubmit { add() }
+                    if busy { ProgressView() } else { Button("Add", action: add).disabled(input.isEmpty) }
+                }
+                if let error { Text(error).font(.caption).foregroundStyle(.red) }
+                Button("Import Google Takeout subscriptions.csv") { pickCSV = true }
+            }
+            Section("\(store.follows.count) channels") {
+                ForEach(store.follows) { c in
+                    NavigationLink(c.name) { ChannelView(channel: c) }
+                }
+                .onDelete { idx in idx.map { store.follows[$0].id }.forEach(store.unfollow) }
+            }
+        }
+        .navigationTitle("Followed channels")
+        .fileImporter(isPresented: $pickCSV, allowedContentTypes: [.commaSeparatedText, .plainText, .data]) { r in
+            guard case .success(let u) = r else { return }
+            let scoped = u.startAccessingSecurityScopedResource()
+            defer { if scoped { u.stopAccessingSecurityScopedResource() } }
+            let n = store.importTakeout((try? String(contentsOf: u)) ?? "")
+            error = n == 0 ? "No channels found. Expected Takeout's subscriptions.csv." : nil
+            Task { await store.refreshFeed() }
+        }
+    }
+
+    private func add() {
+        let t = input
+        busy = true; error = nil
+        Task {
+            do {
+                store.follow(try await InnerTube.shared.resolveChannel(t))
+                input = ""
+                await store.refreshFeed()
+            } catch { self.error = error.localizedDescription }
+            busy = false
+        }
+    }
+}
+
+struct LogView: View {
+    @State private var lines: [String] = Array(Log.all.reversed())
+    var body: some View {
+        List(lines, id: \.self) { Text($0).font(.caption2.monospaced()).textSelection(.enabled) }
+            .listStyle(.plain)
+            .navigationTitle("Debug log")
+            .toolbar {
+                ShareLink(item: Log.all.joined(separator: "\n"))
+                Button("Clear") { Log.clear(); lines = [] }
+            }
+    }
+}
+
+/// In-app Google sign-in. Cookies are read from a throwaway web view and saved once YouTube's login cookie appears.
+struct SignInSheet: View {
+    var done: ([String: String]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationStack {
+            SignInWeb(done: done)
+                .ignoresSafeArea(edges: .bottom)
+                .navigationTitle("Sign in")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Cancel") { dismiss() } }
+        }
+    }
+}
+
+private struct SignInWeb: UIViewRepresentable {
+    var done: ([String: String]) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .nonPersistent()
+        let wv = WKWebView(frame: .zero, configuration: cfg)
+        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1"
+        wv.navigationDelegate = context.coordinator
+        wv.load(URLRequest(url: URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")!))
+        return wv
+    }
+    func updateUIView(_ wv: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        let done: ([String: String]) -> Void
+        var finished = false
+        init(done: @escaping ([String: String]) -> Void) { self.done = done }
+
+        func webView(_ wv: WKWebView, didFinish navigation: WKNavigation!) {
+            guard !finished, wv.url?.host?.hasSuffix("youtube.com") == true else { return }
+            wv.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                var out: [String: String] = [:]
+                for c in cookies where c.domain.hasSuffix("youtube.com") { out[c.name] = c.value }
+                guard out["SAPISID"] != nil || out["__Secure-3PAPISID"] != nil, !self.finished else { return }
+                self.finished = true
+                Log.add("signed in (\(out.count) cookies)")
+                DispatchQueue.main.async { self.done(out) }
+            }
+        }
+    }
+}
