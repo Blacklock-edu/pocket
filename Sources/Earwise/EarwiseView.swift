@@ -275,9 +275,7 @@ struct EarwiseRoot: View {
                     .buttonStyle(.plain)
                 }
             }
-            Text((p.level <= p.max ? "Passed. " : "") + "Get 9 of the last 10 right to " +
-                 (p.level < 6 ? "unlock level \(p.level + 1)" : "master this exercise") + ". " +
-                 (p.recent.isEmpty ? "" : "\(got) of \(p.recent.count) so far."))
+            Text(levelNote(p, got))
                 .font(.footnote).foregroundStyle(E.muted)
             HStack(spacing: 6) {
                 ForEach(0..<10, id: \.self) { i in
@@ -285,6 +283,13 @@ struct EarwiseRoot: View {
                 }
             }
         }
+    }
+
+    private func levelNote(_ p: EarStore.Prog, _ got: Int) -> String {
+        let passed: String = p.level <= p.max ? "Passed. " : ""
+        let goal: String = p.level < 6 ? "unlock level \(p.level + 1)" : "master this exercise"
+        let sofar: String = p.recent.isEmpty ? "" : "\(got) of \(p.recent.count) so far."
+        return passed + "Get 9 of the last 10 right to " + goal + ". " + sofar
     }
 
     // MARK: stats

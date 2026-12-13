@@ -13,6 +13,8 @@ import SwiftTerm
     @ObservationIgnored private var wanted = true
     @ObservationIgnored private var scrollAcc: CGFloat = 0
     @ObservationIgnored private var lastPanY: CGFloat = 0
+    @ObservationIgnored private var cols = 80
+    @ObservationIgnored private var rows = 24
     let host: RHost
     let session: String
     var fontSize: CGFloat {
@@ -47,16 +49,15 @@ import SwiftTerm
         status = .wait
         c.scheme = c.scheme == "http" ? "ws" : "wss"
         c.path = "/ws"
-        let t = view.getTerminal()
         c.queryItems = [.init(name: "t", value: host.token), .init(name: "s", value: session),
-                        .init(name: "cols", value: String(t.cols)), .init(name: "rows", value: String(t.rows))]
+                        .init(name: "cols", value: String(cols)), .init(name: "rows", value: String(rows))]
         guard let url = c.url else { return }
         let ws = URLSession.shared.webSocketTask(with: url)
         task = ws
         ws.resume()
         receive(ws)
         // First successful frame marks the connection as up; also push our size.
-        sendCtl(["resize": [t.cols, t.rows]])
+        sendCtl(["resize": [cols, rows]])
     }
 
     private func receive(_ ws: URLSessionWebSocketTask) {
@@ -142,6 +143,7 @@ import SwiftTerm
         send(String(decoding: data, as: UTF8.self))
     }
     func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {
+        cols = newCols; rows = newRows
         sendCtl(["resize": [newCols, newRows]])
     }
     func scrolled(source: SwiftTerm.TerminalView, position: Double) {}

@@ -25,40 +25,42 @@ enum EarMode: String, CaseIterable, Codable, CodingKeyRepresentable, Identifiabl
         switch self {
         case .notes: return NN.enumerated().map { EarItem(id: String($0.offset), label: $0.element) }
         case .intervals:
-            return [("m2", "Minor 2nd", 1), ("M2", "Major 2nd", 2), ("m3", "Minor 3rd", 3), ("M3", "Major 3rd", 4), ("P4", "Perfect 4th", 5),
+            let raw: [(String, String, Int)] = [("m2", "Minor 2nd", 1), ("M2", "Major 2nd", 2), ("m3", "Minor 3rd", 3), ("M3", "Major 3rd", 4), ("P4", "Perfect 4th", 5),
                     ("TT", "Tritone", 6), ("P5", "Perfect 5th", 7), ("m6", "Minor 6th", 8), ("M6", "Major 6th", 9), ("m7", "Minor 7th", 10),
                     ("M7", "Major 7th", 11), ("P8", "Octave", 12)]
-                .map { EarItem(id: $0.0, label: $0.1, sub: "\($0.0) · \($0.2) st", semis: $0.2) }
+            return raw.map { t -> EarItem in EarItem(id: t.0, label: t.1, sub: "\(t.0) · \(t.2) st", semis: t.2) }
         case .chords:
-            return [("maj", "Major", [0, 4, 7]), ("min", "Minor", [0, 3, 7]), ("dim", "Diminished", [0, 3, 6]), ("aug", "Augmented", [0, 4, 8]),
+            let raw: [(String, String, [Int])] = [("maj", "Major", [0, 4, 7]), ("min", "Minor", [0, 3, 7]), ("dim", "Diminished", [0, 3, 6]), ("aug", "Augmented", [0, 4, 8]),
                     ("sus2", "Sus2", [0, 2, 7]), ("sus4", "Sus4", [0, 5, 7]), ("dom7", "Dominant 7", [0, 4, 7, 10]), ("maj7", "Major 7", [0, 4, 7, 11]),
                     ("min7", "Minor 7", [0, 3, 7, 10]), ("m7b5", "Half-diminished", [0, 3, 6, 10]), ("dim7", "Diminished 7", [0, 3, 6, 9])]
-                .map { EarItem(id: $0.0, label: $0.1, sub: $0.2.map(String.init).joined(separator: "-"), ints: $0.2) }
+            return raw.map { t -> EarItem in EarItem(id: t.0, label: t.1, sub: t.2.map { String($0) }.joined(separator: "-"), ints: t.2) }
         case .scales:
-            return [("major", "Major", [0, 2, 4, 5, 7, 9, 11, 12]), ("nmin", "Natural minor", [0, 2, 3, 5, 7, 8, 10, 12]),
+            let raw: [(String, String, [Int])] = [("major", "Major", [0, 2, 4, 5, 7, 9, 11, 12]), ("nmin", "Natural minor", [0, 2, 3, 5, 7, 8, 10, 12]),
                     ("majp", "Major pentatonic", [0, 2, 4, 7, 9, 12]), ("minp", "Minor pentatonic", [0, 3, 5, 7, 10, 12]),
                     ("hmin", "Harmonic minor", [0, 2, 3, 5, 7, 8, 11, 12]), ("mmin", "Melodic minor", [0, 2, 3, 5, 7, 9, 11, 12]),
                     ("dor", "Dorian", [0, 2, 3, 5, 7, 9, 10, 12]), ("mix", "Mixolydian", [0, 2, 4, 5, 7, 9, 10, 12]),
                     ("lyd", "Lydian", [0, 2, 4, 6, 7, 9, 11, 12]), ("phr", "Phrygian", [0, 1, 3, 5, 7, 8, 10, 12]),
                     ("blues", "Blues", [0, 3, 5, 6, 7, 10, 12]), ("loc", "Locrian", [0, 1, 3, 5, 6, 8, 10, 12])]
-                .map { EarItem(id: $0.0, label: $0.1, sub: "\($0.2.count - 1) notes", ints: $0.2) }
+            return raw.map { t -> EarItem in EarItem(id: t.0, label: t.1, sub: "\(t.2.count - 1) notes", ints: t.2) }
         }
     }
 
     var levels: [[String]] {
+        let l: [[String]]
         switch self {
-        case .notes: return [["0", "7"], ["0", "4", "7"], ["0", "2", "4", "7", "9"], ["0", "2", "4", "5", "7", "9", "11"],
+        case .notes: l = [["0", "7"], ["0", "4", "7"], ["0", "2", "4", "7", "9"], ["0", "2", "4", "5", "7", "9", "11"],
                              ["0", "2", "4", "5", "6", "7", "9", "10", "11"], (0..<12).map(String.init)]
-        case .intervals: return [["P4", "P5", "P8"], ["m3", "M3", "P4", "P5", "P8"], ["M2", "m3", "M3", "P4", "P5", "M6", "P8"],
+        case .intervals: l = [["P4", "P5", "P8"], ["m3", "M3", "P4", "P5", "P8"], ["M2", "m3", "M3", "P4", "P5", "M6", "P8"],
                                  ["m2", "M2", "m3", "M3", "P4", "P5", "m6", "M6", "P8"], ["m2", "M2", "m3", "M3", "P4", "P5", "m6", "M6", "m7", "M7", "P8"],
                                  ["m2", "M2", "m3", "M3", "P4", "TT", "P5", "m6", "M6", "m7", "M7", "P8"]]
-        case .chords: return [["maj", "min"], ["maj", "min", "dim", "aug"], ["maj", "min", "dim", "aug", "sus2", "sus4"],
+        case .chords: l = [["maj", "min"], ["maj", "min", "dim", "aug"], ["maj", "min", "dim", "aug", "sus2", "sus4"],
                               ["maj", "min", "dim", "aug", "sus4", "dom7", "maj7"], ["maj", "min", "dim", "aug", "sus2", "sus4", "dom7", "maj7", "min7"],
                               ["maj", "min", "dim", "aug", "sus2", "sus4", "dom7", "maj7", "min7", "m7b5", "dim7"]]
-        case .scales: return [["major", "nmin"], ["major", "nmin", "majp", "minp"], ["major", "nmin", "majp", "minp", "hmin", "mmin"],
+        case .scales: l = [["major", "nmin"], ["major", "nmin", "majp", "minp"], ["major", "nmin", "majp", "minp", "hmin", "mmin"],
                               ["major", "nmin", "hmin", "mmin", "dor", "mix"], ["major", "nmin", "dor", "mix", "lyd", "phr"],
                               ["major", "nmin", "majp", "minp", "hmin", "mmin", "dor", "mix", "lyd", "phr", "blues", "loc"]]
         }
+        return l
     }
 
     func item(_ id: String) -> EarItem { items.first { $0.id == id }! }
