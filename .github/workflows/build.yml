@@ -14,9 +14,16 @@ concurrency:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-26
+    env:
+      VERSION: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Pick newest Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
+          xcodebuild -version
 
       - name: Generate project
         run: brew install xcodegen && xcodegen generate
@@ -26,8 +33,9 @@ jobs:
           set -o pipefail
           xcodebuild -project Pocket.xcodeproj -scheme Pocket -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true
+            build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | sort -u | head -200 || true
           test -d build/Build/Products/Release-iphoneos/Pocket.app
 
       - name: Package .ipa
@@ -35,6 +43,26 @@ jobs:
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Pocket.app Payload/
           zip -qry Pocket.ipa Payload
+          SIZE=$(stat -f%z Pocket.ipa)
+          DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          REPO=${{ github.repository }}
+          jq -n --arg v "$VERSION" --arg b "${{ github.run_number }}" --arg d "$DATE" --argjson s "$SIZE" --arg repo "$REPO" '{
+            name: "Pocket", identifier: "edu.blacklock.pocket.source",
+            apps: [{
+              name: "Pocket", bundleIdentifier: "edu.blacklock.pocket", developerName: "Blacklock",
+              subtitle: "Videos, Music, Koine, Earwise, Claude Remote, Prompter Cam",
+              localizedDescription: "One native app: QuietTube videos, offline music, Koine Greek, Earwise ear training, Claude Remote and Prompter Cam.",
+              iconURL: ("https://raw.githubusercontent.com/" + $repo + "/main/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png"),
+              versions: [{ version: $v, buildVersion: $b, date: $d, size: $s, minOSVersion: "17.0",
+                           downloadURL: ("https://github.com/" + $repo + "/releases/download/latest/Pocket.ipa") }],
+              appPermissions: { entitlements: [], privacy: {
+                NSCameraUsageDescription: "Prompter Cam records video.",
+                NSMicrophoneUsageDescription: "Prompter Cam records audio.",
+                NSPhotoLibraryAddUsageDescription: "Prompter Cam saves recordings to Photos.",
+                NSSpeechRecognitionUsageDescription: "Prompter Cam voice follow." } }
+            }],
+            news: []
+          }' > source.json
 
       - uses: actions/upload-artifact@v4
         with:
@@ -46,8 +74,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "Latest build" --notes "Unsigned build of main. Sideload with SideStore, AltStore or Sideloadly."
-          gh release upload latest Pocket.ipa --clobber
-          gh release edit latest --notes "Unsigned build of ${GITHUB_SHA::7} ($(date -u '+%Y-%m-%d %H:%M UTC')). Sideload with SideStore, AltStore or Sideloadly."
+          gh release upload latest Pocket.ipa source.json --clobber
+          gh release edit latest --notes "Pocket $VERSION, unsigned build of ${GITHUB_SHA::7} ($(date -u '+%Y-%m-%d %H:%M UTC')). Sideload with SideStore, AltStore or Sideloadly."
 
       - name: Upload build log on failure
         if: failure()

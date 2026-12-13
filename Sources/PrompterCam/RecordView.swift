@@ -1,0 +1,636 @@
+import SwiftUI
+import UIKit
+
+struct RecordView: View {
+    let script: Script
+
+    @Environment(ScriptStore.self) private var store
+    @Environment(PrompterSettings.self) private var settings
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+
+    @StateObject private var camera = CameraEngine()
+    @StateObject private var prompter = PrompterController()
+
+    @State private var text = ""
+    @State private var startOffset = 0
+    @State private var follower: VoiceFollower?
+    @State private var listening = false
+    @State private var heardAt = Date.distantPast
+    @State private var showSettings = false
+    @State private var countdown: Int?
+    @State private var islandLeft = true
+    @State private var orientation: UIInterfaceOrientation = .portrait
+    @State private var dragStart: Double?
+    @State private var adjusting = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let landscape = geo.size.width > geo.size.height
+            layout(geo, frames: Frames(geo: geo, islandLeft: islandLeft, p: settings.p))
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                .onChange(of: landscape) { _, _ in refreshOrientation() }
+        }
+        .ignoresSafeArea()
+        .background(Color.black)
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+        .overlay { countdownOverlay }
+        .overlay(alignment: .top) { toast }
+        .sheet(isPresented: $showSettings) {
+            PrompterSettingsView(recording: camera.recording, onAdjustLayout: {
+                prompter.pause()
+                adjusting = true
+            })
+            .environment(settings)
+        }
+        .onAppear(perform: setUp)
+        .onDisappear(perform: tearDown)
+        .onChange(of: settings.p.camera) { _, cfg in camera.reconfigure(cfg, orientation: orientation) }
+        .onChange(of: settings.p.voiceFollow) { _, on in setVoiceFollow(on) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                if camera.recording { camera.stopRecording() }
+                pauseAll()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { refreshOrientation() }
+        }
+    }
+
+    // MARK: - layouts
+
+    /// Where everything goes. One fixed view tree, repositioned per orientation, so the camera
+    /// preview and the prompter keep their identity (and state) when the phone rotates.
+    private struct Frames {
+        var landscape: Bool
+        var meters: CGRect
+        var prompter: CGRect
+        var preview: CGRect
+        var battery: CGPoint
+        /// Centre of the audio format label.
+        var audioLabel: CGPoint
+        var readingY: CGFloat
+        var bottomInset: CGFloat
+        /// Grab area for resizing the prompter.
+        var divider: CGRect
+        /// Where the text actually sits inside the prompter (absolute coordinates).
+        var text: CGRect = .zero
+        var topHandle: CGRect = .zero
+        var bottomHandle: CGRect = .zero
+
+        init(geo: GeometryProxy, islandLeft: Bool, p: Prefs) {
+            let widthFrac = p.promptWidthLandscape, heightFrac = p.promptHeightPortrait
+            let W = geo.size.width, H = geo.size.height
+            let ins = geo.safeAreaInsets
+            landscape = W > H
+            bottomInset = ins.bottom
+            if landscape {
+                let edge = max(ins.leading, ins.trailing, 44)
+                let pw = (W * CGFloat(widthFrac)).rounded()
+                let pvw = W - edge - pw
+                if islandLeft {
+                    meters = CGRect(x: 0, y: H / 2 + 70, width: edge, height: H / 2 - 70 - max(ins.bottom, 16))
+                    prompter = CGRect(x: edge, y: 0, width: pw, height: H)
+                    preview = CGRect(x: edge + pw, y: 0, width: pvw, height: H)
+                } else {
+                    preview = CGRect(x: 0, y: 0, width: pvw, height: H)
+                    prompter = CGRect(x: pvw, y: 0, width: pw, height: H)
+                    meters = CGRect(x: pvw + pw, y: H / 2 + 70, width: edge, height: H / 2 - 70 - max(ins.bottom, 16))
+                }
+                let bx = islandLeft ? prompter.maxX : prompter.minX
+                divider = CGRect(x: bx - 14, y: H / 2 - 45, width: 28, height: 90)
+                // Battery in the preview's top corner away from the island.
+                battery = CGPoint(x: islandLeft ? preview.maxX - 52 : preview.minX + 52, y: 26)
+                audioLabel = CGPoint(x: meters.midX, y: (H / 2 - 70 + 24) / 2)
+                text = Self.textRect(prompter, p.textTopLandscape, p.textBottomLandscape)
+                // Lens is halfway up the side: read at that height when the text area allows it.
+                readingY = min(max((H * 0.42).rounded() - text.minY, 8), max(text.height - 40, 8))
+            } else {
+                let top = max(ins.top, 20)
+                let ph = (H * CGFloat(heightFrac)).rounded()
+                meters = CGRect(x: 0, y: top + 6, width: 34, height: ph - 12)
+                prompter = CGRect(x: 34, y: top, width: W - 34, height: ph)
+                preview = CGRect(x: 0, y: top + ph, width: W, height: H - top - ph)
+                battery = CGPoint(x: W - 58, y: top / 2)
+                audioLabel = CGPoint(x: 64, y: top / 2)
+                divider = CGRect(x: W / 2 - 45, y: prompter.maxY - 14, width: 90, height: 28)
+                text = Self.textRect(prompter, p.textTopPortrait, p.textBottomPortrait)
+                readingY = 14
+            }
+            topHandle = CGRect(x: text.midX - 45, y: text.minY - 4, width: 90, height: 28)
+            bottomHandle = CGRect(x: text.midX - 45, y: text.maxY - 24, width: 90, height: 28)
+        }
+
+        private static func textRect(_ r: CGRect, _ top: Double, _ bottom: Double) -> CGRect {
+            let t = min(max(top, 0), 0.85), b = min(max(bottom, t + 0.15), 1)
+            return CGRect(x: r.minX, y: r.minY + r.height * CGFloat(t),
+                          width: r.width, height: r.height * CGFloat(b - t))
+        }
+    }
+
+    private func layout(_ geo: GeometryProxy, frames f: Frames) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.black
+            MeterView(levels: camera.levels)
+                .frame(width: f.meters.width, height: f.meters.height)
+                .offset(x: f.meters.minX, y: f.meters.minY)
+            prompterColumn(f)
+                .frame(width: f.prompter.width, height: f.prompter.height)
+                .offset(x: f.prompter.minX, y: f.prompter.minY)
+            previewPanel(f)
+                .frame(width: f.preview.width, height: f.preview.height)
+                .offset(x: f.preview.minX, y: f.preview.minY)
+            BatteryView()
+                .fixedSize()
+                .position(f.battery)
+            audioFormatLabel(f)
+                .fixedSize()
+                .position(f.audioLabel)
+            if adjusting { adjustOverlay(f, size: geo.size) }
+        }
+    }
+
+    private enum Handle { case size, top, bottom }
+
+    /// Shown only in "Adjust prompter area" mode.
+    @ViewBuilder
+    private func adjustOverlay(_ f: Frames, size: CGSize) -> some View {
+        RoundedRectangle(cornerRadius: 6)
+            .stroke(Color.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            .frame(width: f.text.width - 8, height: f.text.height - 8)
+            .offset(x: f.text.minX + 4, y: f.text.minY + 4)
+            .allowsHitTesting(false)
+        handle(.size, rect: f.divider, vertical: f.landscape, f: f, size: size)
+        handle(.top, rect: f.topHandle, vertical: false, f: f, size: size)
+        handle(.bottom, rect: f.bottomHandle, vertical: false, f: f, size: size)
+        HStack(spacing: 12) {
+            Button("Reset") { settings.p.resetLayout() }
+                .buttonStyle(.bordered)
+            Button("Done") { adjusting = false }
+                .buttonStyle(.borderedProminent)
+        }
+        .tint(.yellow)
+        .foregroundStyle(.black)
+        .fixedSize()
+        .position(x: f.preview.midX, y: f.preview.midY)
+    }
+
+    private func handle(_ kind: Handle, rect: CGRect, vertical: Bool, f: Frames, size: CGSize) -> some View {
+        Capsule()
+            .fill(Color.yellow)
+            .frame(width: vertical ? 6 : 48, height: vertical ? 48 : 6)
+            .shadow(color: .black.opacity(0.6), radius: 2)
+            .frame(width: rect.width, height: rect.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { g in drag(kind, translation: g.translation, f: f, size: size) }
+                    .onEnded { _ in dragStart = nil }
+            )
+            .offset(x: rect.minX, y: rect.minY)
+    }
+
+    private func drag(_ kind: Handle, translation t: CGSize, f: Frames, size: CGSize) {
+        let L = f.landscape
+        switch kind {
+        case .size:
+            if dragStart == nil { dragStart = L ? settings.p.promptWidthLandscape : settings.p.promptHeightPortrait }
+            guard let s0 = dragStart else { return }
+            if L {
+                let d = Double(t.width / max(size.width, 1))
+                settings.p.promptWidthLandscape = min(max(islandLeft ? s0 + d : s0 - d, 0.18), 0.55)
+            } else {
+                settings.p.promptHeightPortrait = min(max(s0 + Double(t.height / max(size.height, 1)), 0.18), 0.7)
+            }
+        case .top:
+            if dragStart == nil { dragStart = L ? settings.p.textTopLandscape : settings.p.textTopPortrait }
+            guard let s0 = dragStart else { return }
+            let bottom = L ? settings.p.textBottomLandscape : settings.p.textBottomPortrait
+            let v = min(max(s0 + Double(t.height / max(f.prompter.height, 1)), 0), bottom - 0.15)
+            if L { settings.p.textTopLandscape = v } else { settings.p.textTopPortrait = v }
+        case .bottom:
+            if dragStart == nil { dragStart = L ? settings.p.textBottomLandscape : settings.p.textBottomPortrait }
+            guard let s0 = dragStart else { return }
+            let top = L ? settings.p.textTopLandscape : settings.p.textTopPortrait
+            let v = min(max(s0 + Double(t.height / max(f.prompter.height, 1)), top + 0.15), 1)
+            if L { settings.p.textBottomLandscape = v } else { settings.p.textBottomPortrait = v }
+        }
+    }
+
+    // MARK: - prompter
+
+    private func prompterColumn(_ f: Frames) -> some View {
+        let p = settings.p
+        let readFrac = f.text.height > 0 ? f.readingY / f.text.height : 0
+        // Fade text that's already been read (above the line) and text far below it.
+        let stops: [Gradient.Stop] = f.landscape
+            ? [.init(color: .black.opacity(0.25), location: 0),
+               .init(color: .black, location: max(readFrac - 0.08, 0.01)),
+               .init(color: .black, location: min(readFrac + 0.25, 0.98)),
+               .init(color: .black.opacity(0.12), location: 1)]
+            : [.init(color: .black, location: 0),
+               .init(color: .black, location: 0.55),
+               .init(color: .black.opacity(0.12), location: 1)]
+        return PrompterTextRepresentable(
+            text: text, prefs: p, readingY: f.readingY,
+            alignment: (f.landscape ? p.alignLandscape : p.alignPortrait).ns,
+            startOffset: startOffset,
+            controller: prompter,
+            onTap: { togglePrompting() },
+            onUserScrolled: { follower?.sync(toOffset: prompter.readingOffset()) }
+        )
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .mask(LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom))
+        .frame(height: f.text.height)
+        .offset(y: f.text.minY - f.prompter.minY)
+        .frame(width: f.prompter.width, height: f.prompter.height, alignment: .topLeading)
+        .background(Color.black)
+        .clipped()
+    }
+
+    private var voiceIcon: some View {
+        let on = settings.p.voiceFollow
+        let hearing = on && listening && Date().timeIntervalSince(heardAt) < 1.5
+        return Button { settings.p.voiceFollow.toggle() } label: {
+            Image(systemName: "waveform")
+                .symbolEffect(.variableColor.iterative, isActive: hearing)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(on ? Color.green : Color.gray)
+                .frame(width: 38, height: 34)
+        }
+        .accessibilityLabel(on ? "Voice follow on" : "Voice follow off")
+    }
+
+    private var controlBar: some View {
+        @Bindable var s = settings
+        let active = settings.p.voiceFollow ? listening : prompter.playing
+        return HStack(spacing: 0) {
+            Button { dismiss() } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
+                    Text("Scripts").font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(Color.accentColor)
+                .padding(.leading, 8)
+                .padding(.trailing, 4)
+                .frame(height: 34)
+            }
+            .fixedSize()
+            if !settings.p.voiceFollow {
+                stepper(icon: Image(systemName: "bolt.fill"), minus: { s.p.speed = max(5, s.p.speed - 5) },
+                        plus: { s.p.speed = min(300, s.p.speed + 5) })
+                    .accessibilityLabel("Scroll speed")
+            }
+            stepper(icon: Text("Tt"), minus: { s.p.textSize = max(12, s.p.textSize - 2) },
+                    plus: { s.p.textSize = min(96, s.p.textSize + 2) })
+                .accessibilityLabel("Text size")
+            voiceIcon
+            Button { togglePrompting() } label: {
+                Image(systemName: active ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 36)
+        .background(Capsule().fill(Color(white: 0.11)))
+    }
+
+    /// Portrait: the same controls as a vertical strip.
+    private var controlColumn: some View {
+        @Bindable var s = settings
+        let on = settings.p.voiceFollow
+        let active = on ? listening : prompter.playing
+        let hearing = on && listening && Date().timeIntervalSince(heardAt) < 1.5
+        return VStack(spacing: 2) {
+            Button { dismiss() } label: {
+                VStack(spacing: 1) {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .bold))
+                    Text("Scripts").font(.system(size: 8, weight: .semibold))
+                }
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 46, height: 40)
+            }
+            if !on {
+                vStepper(icon: Image(systemName: "bolt.fill"), minus: { s.p.speed = max(5, s.p.speed - 5) },
+                         plus: { s.p.speed = min(300, s.p.speed + 5) })
+                    .accessibilityLabel("Scroll speed")
+            }
+            vStepper(icon: Text("Tt"), minus: { s.p.textSize = max(12, s.p.textSize - 2) },
+                     plus: { s.p.textSize = min(96, s.p.textSize + 2) })
+                .accessibilityLabel("Text size")
+            Button { togglePrompting() } label: {
+                Image(systemName: active ? "pause.fill" : "play.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 46, height: 40)
+            }
+            Button { settings.p.voiceFollow.toggle() } label: {
+                Image(systemName: "waveform")
+                    .symbolEffect(.variableColor.iterative, isActive: hearing)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(on ? Color.green : Color.gray)
+                    .frame(width: 46, height: 40)
+            }
+            .accessibilityLabel(on ? "Voice follow on" : "Voice follow off")
+        }
+        .padding(.vertical, 4)
+        .background(Capsule().fill(Color.black.opacity(0.6)))
+    }
+
+    private func vStepper(icon: some View, minus: @escaping () -> Void, plus: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            Button(action: plus) { Image(systemName: "plus").frame(width: 46, height: 30) }
+            icon
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color(white: 0.85))
+                .frame(height: 18)
+            Button(action: minus) { Image(systemName: "minus").frame(width: 46, height: 30) }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(Color(white: 0.6))
+    }
+
+    private func stepper(icon: some View, minus: @escaping () -> Void, plus: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Button(action: minus) { Image(systemName: "minus").frame(width: 26, height: 34) }
+            icon
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color(white: 0.85))
+                .frame(maxWidth: .infinity)
+            Button(action: plus) { Image(systemName: "plus").frame(width: 26, height: 34) }
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(Color(white: 0.6))
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - preview
+
+    private func previewPanel(_ f: Frames) -> some View {
+        let landscape = f.landscape
+        let bottomInset = f.bottomInset
+        return CameraPreview(camera: camera, showGrid: settings.p.grid, running: camera.running)
+            .overlay(alignment: landscape && !islandLeft ? .topTrailing : .topLeading) {
+                if let start = camera.recordStart {
+                    RecPill(start: start).padding(14)
+                }
+            }
+            .overlay(alignment: landscape && !islandLeft ? .topLeading : .topTrailing) {
+                if !camera.badge.isEmpty {
+                    formatMenu
+                        .padding(.top, 14)
+                        .padding(landscape && !islandLeft ? .leading : .trailing, landscape ? 104 : 14)
+                }
+            }
+            .overlay(alignment: landscape ? (islandLeft ? .bottomTrailing : .bottomLeading) : .leading) {
+                if landscape {
+                    controlBar
+                        .frame(width: settings.p.voiceFollow ? 230 : 310)
+                        .padding(.bottom, max(bottomInset, 10) + 4)
+                        .padding(islandLeft ? .trailing : .leading, 30)
+                } else {
+                    controlColumn.padding(.leading, 12)
+                }
+            }
+            .overlay(alignment: landscape ? (islandLeft ? .trailing : .leading) : .bottom) {
+                if landscape {
+                    VStack(spacing: 26) {
+                        RoundIcon(systemName: "arrow.triangle.2.circlepath.camera") { settings.p.front.toggle() }
+                            .disabled(camera.recording).opacity(camera.recording ? 0.4 : 1)
+                        RecordButton(recording: camera.recording, armed: countdown != nil, action: recordTapped)
+                        RoundIcon(systemName: "gearshape.fill") { showSettings = true }
+                    }
+                    .padding(.horizontal, 22)
+                } else {
+                    ZStack {
+                        HStack {
+                            Spacer()
+                            RoundIcon(systemName: "arrow.triangle.2.circlepath.camera") { settings.p.front.toggle() }
+                                .disabled(camera.recording).opacity(camera.recording ? 0.4 : 1)
+                            RoundIcon(systemName: "gearshape.fill") { showSettings = true }
+                        }
+                        RecordButton(recording: camera.recording, armed: countdown != nil, action: recordTapped)
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, max(bottomInset, 12) + 6)
+                }
+            }
+            .clipped()
+    }
+
+    /// The format badge doubles as a quick menu for resolution, frame rate and codec.
+    private var formatMenu: some View {
+        @Bindable var s = settings
+        return Menu {
+            Picker("Resolution", selection: $s.p.resolution) {
+                ForEach(Resolution.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Picker("Frame rate", selection: $s.p.fps) {
+                ForEach([24, 25, 30, 60], id: \.self) { Text("\($0) fps").tag($0) }
+            }
+            .pickerStyle(.inline)
+            Picker("Codec", selection: $s.p.codec) {
+                ForEach(Codec.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Picker("Audio", selection: $s.p.audioCodec) {
+                ForEach(AudioCodec.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Pill {
+                HStack(spacing: 4) {
+                    Text(camera.badge)
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                }
+            }
+        }
+        .disabled(camera.recording)
+        .opacity(camera.recording ? 0.6 : 1)
+    }
+
+    /// Audio format (tap to switch AAC / PCM). Sits above the island in landscape,
+    /// left of it in portrait.
+    private func audioFormatLabel(_ f: Frames) -> some View {
+        Button {
+            settings.p.audioCodec = settings.p.audioCodec == .aac ? .pcm : .aac
+        } label: {
+            let lines = VStack(spacing: 1) {
+                Text(settings.p.audioCodec.short)
+                    .font(.system(size: 11, weight: .bold))
+                Text(camera.stereoActive ? "Stereo" : "Mono")
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Color(white: 0.6))
+            }
+            if f.landscape {
+                VStack(spacing: 4) {
+                    Image(systemName: "mic.fill").font(.system(size: 12))
+                    lines
+                }
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: "mic.fill").font(.system(size: 12))
+                    lines
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .disabled(camera.recording)
+        .opacity(camera.recording ? 0.6 : 1)
+        .accessibilityLabel("Audio format \(settings.p.audioCodec.short)")
+    }
+
+    // MARK: - overlays
+
+    @ViewBuilder
+    private var countdownOverlay: some View {
+        if let c = countdown {
+            Text("\(c)")
+                .font(.system(size: 120, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .shadow(radius: 12)
+                .transition(.scale.combined(with: .opacity))
+                .id(c)
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder
+    private var toast: some View {
+        if let m = camera.message {
+            Text(m)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Capsule().fill(.black.opacity(0.75)))
+                .padding(.top, 50)
+                .task(id: m) {
+                    try? await Task.sleep(for: .seconds(3))
+                    if camera.message == m { camera.message = nil }
+                }
+        }
+    }
+
+    // MARK: - actions
+
+    private func setUp() {
+        text = store.text(script.id)
+        startOffset = settings.position(script.id)
+        UIApplication.shared.isIdleTimerDisabled = true
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        refreshOrientation()
+        camera.start(settings.p.camera, orientation: orientation)
+        if settings.p.voiceFollow { setVoiceFollow(true) }
+    }
+
+    private func tearDown() {
+        settings.setPosition(script.id, prompter.readingOffset())
+        if camera.recording { camera.stopRecording() }
+        stopListening()
+        follower = nil
+        camera.stop()
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    private func refreshOrientation() {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let o = scene?.effectiveGeometry.interfaceOrientation ?? .portrait
+        orientation = o
+        // Interface "landscape right" means the top of the phone (camera) is on the left.
+        islandLeft = o != .landscapeLeft
+        camera.updateOrientation(o)
+        camera.applyPreviewRotation()
+    }
+
+    private func recordTapped() {
+        if camera.recording {
+            camera.stopRecording()
+            pauseAll()
+            return
+        }
+        if countdown != nil { countdown = nil; return } // cancel the countdown
+        let n = settings.p.countdown
+        if n <= 0 { beginTake() } else { withAnimation { countdown = n }; tick() }
+    }
+
+    private func tick() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard let c = countdown else { return }
+            if c <= 1 {
+                countdown = nil
+                beginTake()
+            } else {
+                withAnimation { countdown = c - 1 }
+                tick()
+            }
+        }
+    }
+
+    private func beginTake() {
+        camera.startRecording()
+        if settings.p.voiceFollow {
+            if !listening { startListening() }
+        } else if settings.p.scrollOnRecord {
+            prompter.play()
+        }
+    }
+
+    private func pauseAll() {
+        prompter.pause()
+        if listening { stopListening() }
+    }
+
+    private func togglePrompting() {
+        if settings.p.voiceFollow {
+            if listening { stopListening() } else { startListening() }
+        } else {
+            prompter.toggle()
+        }
+    }
+
+    // MARK: - voice follow
+
+    private func setVoiceFollow(_ on: Bool) {
+        if on {
+            prompter.pause()
+            VoiceFollower.authorize { ok in
+                guard ok else {
+                    settings.p.voiceFollow = false
+                    camera.message = "Speech recognition is off. Turn it on in Settings › Prompter Cam."
+                    return
+                }
+                startListening()
+            }
+        } else {
+            stopListening()
+            follower = nil
+        }
+    }
+
+    private func startListening() {
+        if follower == nil {
+            let f = VoiceFollower(script: text)
+            f.onPosition = { prompter.glide(to: $0) }
+            f.onHeard = { heardAt = Date() }
+            f.onError = { camera.message = $0 }
+            follower = f
+        }
+        guard let f = follower else { return }
+        f.sync(toOffset: prompter.readingOffset())
+        camera.audioTap = { [weak f] sb in f?.append(sb) }
+        f.start()
+        listening = true
+    }
+
+    private func stopListening() {
+        camera.audioTap = nil
+        follower?.stop()
+        listening = false
+    }
+}
