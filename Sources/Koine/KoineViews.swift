@@ -145,8 +145,9 @@ struct KSecondary: ButtonStyle {
         self.progress = progress
         self.lesson = lesson
         lessonN = progress.d.lessonsDone
-        queue = lesson ? KoineLessons.buildLesson(lessonN, progress) : KoineLessons.buildReview(progress.dueIds(), progress)
-        total = max(queue.count, 1)
+        let q = lesson ? KoineLessons.buildLesson(progress.d.lessonsDone, progress) : KoineLessons.buildReview(progress.dueIds(), progress)
+        queue = q
+        total = max(q.count, 1)
         next()
     }
 
