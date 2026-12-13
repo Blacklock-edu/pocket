@@ -48,6 +48,10 @@ struct TubeView: View {
                 Task { await loadIfNeeded() }
             }
             .task { await loadIfNeeded() }
+            .onChange(of: store.pageId) { _, _ in
+                home = []; homeToken = nil; homeError = nil
+                Task { await loadIfNeeded() }
+            }
         }
     }
 

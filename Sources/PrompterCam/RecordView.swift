@@ -87,7 +87,8 @@ struct RecordView: View {
             landscape = W > H
             bottomInset = ins.bottom
             if landscape {
-                let edge = max(ins.leading, ins.trailing, 44)
+                // The safe-area inset is wider than the island itself: hug the island so text sits right by the lens.
+                let edge = max(max(ins.leading, ins.trailing) - 10, 44)
                 let pw = (W * CGFloat(widthFrac)).rounded()
                 let pvw = W - edge - pw
                 if islandLeft {
@@ -108,7 +109,8 @@ struct RecordView: View {
                 // Lens is halfway up the side: read at that height when the text area allows it.
                 readingY = min(max((H * 0.42).rounded() - text.minY, 8), max(text.height - 40, 8))
             } else {
-                let top = max(ins.top, 20)
+                // Start just under the island (its bottom is ~10 pt above the safe-area line), close to the lens.
+                let top = max(ins.top - 10, 20)
                 let ph = (H * CGFloat(heightFrac)).rounded()
                 meters = CGRect(x: 0, y: top + 6, width: 34, height: ph - 12)
                 prompter = CGRect(x: 34, y: top, width: W - 34, height: ph)
@@ -117,7 +119,7 @@ struct RecordView: View {
                 audioLabel = CGPoint(x: 64, y: top / 2)
                 divider = CGRect(x: W / 2 - 45, y: prompter.maxY - 14, width: 90, height: 28)
                 text = Self.textRect(prompter, p.textTopPortrait, p.textBottomPortrait)
-                readingY = 14
+                readingY = 4
             }
             topHandle = CGRect(x: text.midX - 45, y: text.minY - 4, width: 90, height: 28)
             bottomHandle = CGRect(x: text.midX - 45, y: text.maxY - 24, width: 90, height: 28)
@@ -241,8 +243,8 @@ struct RecordView: View {
             onTap: { togglePrompting() },
             onUserScrolled: { follower?.sync(toOffset: prompter.readingOffset()) }
         )
-        .padding(.leading, 16)
-        .padding(.trailing, 10)
+        .padding(.leading, f.landscape && islandLeft ? 6 : f.landscape ? 12 : 16)
+        .padding(.trailing, f.landscape && !islandLeft ? 6 : 10)
         .mask(LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom))
         .frame(height: f.text.height)
         .offset(y: f.text.minY - f.prompter.minY)

@@ -35,7 +35,7 @@ struct PocketApp: App {
     }
 }
 
-enum AppTab: String, Hashable { case videos, music, koine, ear, more }
+enum AppTab: String, Hashable { case videos, music, more }
 
 struct RootView: View {
     @State private var tab: AppTab = AppTab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .videos
@@ -48,10 +48,6 @@ struct RootView: View {
                 .tabItem { Label("Videos", systemImage: "play.rectangle.fill") }.tag(AppTab.videos)
             MusicView().withMiniPlayer()
                 .tabItem { Label("Music", systemImage: "music.note") }.tag(AppTab.music)
-            KoineRoot()
-                .tabItem { Label("Koine", systemImage: "character.book.closed") }.tag(AppTab.koine)
-            EarwiseRoot()
-                .tabItem { Label("Ear", systemImage: "ear") }.tag(AppTab.ear)
             MoreView().withMiniPlayer()
                 .tabItem { Label("More", systemImage: "square.grid.2x2") }.tag(AppTab.more)
         }
@@ -76,7 +72,7 @@ struct RootView: View {
 
 /// Fifth tab: the apps that don't fit in the tab bar, plus Settings.
 struct MoreView: View {
-    enum Item: String, Identifiable { case remote, prompter, settings; var id: String { rawValue } }
+    enum Item: String, Identifiable { case koine, earwise, remote, prompter, settings; var id: String { rawValue } }
     @AppStorage("moreOpen") private var reopen = ""
     @State private var cover: Item?
     @State private var settings = false
@@ -85,6 +81,8 @@ struct MoreView: View {
         NavigationStack {
             List {
                 Section {
+                    row("Koine", "Learn New Testament Greek", "character.book.closed") { open(.koine) }
+                    row("Earwise", "Ear training: notes, intervals, chords, scales", "ear") { open(.earwise) }
                     row("Claude Remote", "Your Claude Code tmux sessions over Tailscale", "terminal") { open(.remote) }
                     row("Prompter Cam", "Teleprompter camera with voice follow", "video") { open(.prompter) }
                 }
@@ -96,6 +94,8 @@ struct MoreView: View {
         }
         .fullScreenCover(item: $cover, onDismiss: { reopen = "" }) { item in
             switch item {
+            case .koine: KoineRoot(close: { cover = nil })
+            case .earwise: EarwiseRoot(close: { cover = nil })
             case .remote: RemoteRoot(close: { cover = nil })
             case .prompter: ScriptListView(close: { cover = nil })
             case .settings: EmptyView()

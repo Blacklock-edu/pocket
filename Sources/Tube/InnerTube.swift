@@ -49,17 +49,47 @@ final class InnerTube {
     }
     var signedIn: Bool { let c = cookies; return c["SAPISID"] != nil || c["__Secure-3PAPISID"] != nil }
 
-    private func authHeaders() -> [String: String]? {
+    /// Which channel of the Google account to act as (brand-account page id); nil = the account's main channel.
+    var pageId: String? {
+        get { UserDefaults.standard.string(forKey: "ytPageId").flatMap { $0.isEmpty ? nil : $0 } }
+        set { UserDefaults.standard.set(newValue ?? "", forKey: "ytPageId") }
+    }
+
+    struct Identity: Identifiable, Hashable {
+        let id: String          // page id, "" for the main channel
+        let name: String
+        let handle: String
+        let photo: URL?
+    }
+
+    /// Channels this Google account can switch to (YouTube's channel switcher).
+    func identities() async throws -> [Identity] {
+        let r = try await post("account/accounts_list", client: web,
+                               body: ["requestType": "ACCOUNTS_LIST_REQUEST_TYPE_CHANNEL_SWITCHER",
+                                      "callCircumstance": "SWITCHING_USERS_FULL"], auth: true, asPage: false)
+        var seen = Set<String>()
+        return r.all("accountItem").compactMap { a in
+            let tokens = a["serviceEndpoint"]["selectActiveIdentityEndpoint"]["supportedTokens"].array
+            let pid = tokens.first { $0["pageIdToken"].exists }?["pageIdToken"]["pageId"].string ?? ""
+            guard seen.insert(pid).inserted else { return nil }
+            return Identity(id: pid, name: a["accountName"].text, handle: a["channelHandle"].text,
+                            photo: a["accountPhoto"]["thumbnails"][0]["url"].string.flatMap(URL.init(string:)))
+        }
+    }
+
+    private func authHeaders(asPage: Bool = true) -> [String: String]? {
         let c = cookies
         guard let sapisid = c["SAPISID"] ?? c["__Secure-3PAPISID"] else { return nil }
         let ts = Int(Date().timeIntervalSince1970)
         let hash = Insecure.SHA1.hash(data: Data("\(ts) \(sapisid) \(Self.origin)".utf8)).map { String(format: "%02x", $0) }.joined()
-        return [
+        var h = [
             "Cookie": c.map { "\($0.key)=\($0.value)" }.joined(separator: "; "),
             "Authorization": "SAPISIDHASH \(ts)_\(hash)",
             "X-Origin": Self.origin, "Origin": Self.origin, "Referer": Self.origin + "/",
             "X-Goog-AuthUser": "0", "X-Youtube-Client-Name": "1", "X-Youtube-Client-Version": Self.webVersion,
         ]
+        if asPage, let p = pageId { h["X-Goog-PageId"] = p }
+        return h
     }
 
     /// Parses a Netscape cookies.txt (as exported by yt-dlp or a browser extension) into youtube.com cookies.
@@ -78,16 +108,18 @@ final class InnerTube {
 
     // MARK: transport
 
-    func post(_ endpoint: String, client: [String: Any], body: [String: Any], auth: Bool = false) async throws -> JV {
+    func post(_ endpoint: String, client: [String: Any], body: [String: Any], auth: Bool = false, asPage: Bool = true) async throws -> JV {
         var req = URLRequest(url: URL(string: "https://www.youtube.com/youtubei/v1/\(endpoint)?prettyPrint=false")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(Self.safariUA, forHTTPHeaderField: "User-Agent")
         var ctx: [String: Any] = ["client": client]
         if auth {
-            guard let h = authHeaders() else { throw YTError.msg("Not signed in") }
+            guard let h = authHeaders(asPage: asPage) else { throw YTError.msg("Not signed in") }
             for (k, v) in h { req.setValue(v, forHTTPHeaderField: k) }
-            ctx["user"] = ["lockedSafetyMode": false]
+            var user: [String: Any] = ["lockedSafetyMode": false]
+            if asPage, let p = pageId { user["onBehalfOfUser"] = p }
+            ctx["user"] = user
         }
         var payload = body
         payload["context"] = ctx

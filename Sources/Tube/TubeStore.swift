@@ -97,6 +97,18 @@ final class RSSParser: NSObject, XMLParserDelegate {
     var feedUpdated: Date? = UserDefaults.standard.object(forKey: "feedUpdated") as? Date
     var feedLoading = false
     var signedIn = InnerTube.shared.signedIn
+    /// Selected channel (brand account) for home and subscriptions; nil = the account's main channel.
+    var pageId: String? = InnerTube.shared.pageId
+    var channelName: String? = UserDefaults.standard.string(forKey: "ytPageName")
+
+    func useChannel(_ i: InnerTube.Identity) {
+        InnerTube.shared.pageId = i.id.isEmpty ? nil : i.id
+        pageId = InnerTube.shared.pageId
+        channelName = i.name
+        UserDefaults.standard.set(i.name, forKey: "ytPageName")
+        feed = []
+        Task { await refreshFeed() }
+    }
 
     private init() {
         follows = Disk.load("follows.json", as: [Channel].self) ?? []
@@ -147,6 +159,9 @@ final class RSSParser: NSObject, XMLParserDelegate {
 
     func signOut() {
         InnerTube.shared.cookies = [:]
+        InnerTube.shared.pageId = nil
+        pageId = nil; channelName = nil
+        UserDefaults.standard.removeObject(forKey: "ytPageName")
         signedIn = false
     }
 

@@ -13,6 +13,7 @@ private enum K {
 }
 
 struct KoineRoot: View {
+    var close: (() -> Void)? = nil
     @State private var progress = KoineProgress()
     @State private var loaded = !KoineData.vocab.isEmpty
     @State private var error: String?
@@ -29,6 +30,7 @@ struct KoineRoot: View {
             .background(K.bg)
             .navigationTitle("Koine")
             .toolbar {
+                if let close { ToolbarItem(placement: .topBarLeading) { Button("Close", action: close) } }
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 14) {
                         Text("🔥 \(progress.liveStreak)")

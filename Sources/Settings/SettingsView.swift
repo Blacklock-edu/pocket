@@ -52,6 +52,11 @@ struct SettingsView: View {
                 Section {
                     if store.signedIn {
                         Label("Signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        NavigationLink {
+                            ChannelPicker()
+                        } label: {
+                            LabeledContent("Channel", value: store.channelName ?? "Main channel")
+                        }
                         Toggle("Add to YouTube watch history", isOn: $s.syncHistory)
                         Button("Sign out", role: .destructive) { store.signOut() }
                     } else {
@@ -60,7 +65,7 @@ struct SettingsView: View {
                     }
                     NavigationLink("Followed channels (\(store.follows.count))") { FollowsView() }
                 } header: { Text("YouTube account") } footer: {
-                    Text("Signing in gives you your home page and subscriptions feed. Your cookies stay on this iPhone and are only sent to youtube.com. Playback never uses your account. If Google blocks the in-app sign-in, export cookies.txt from a desktop browser and import it here.")
+                    Text("Signing in gives you your home page and subscriptions feed. Pick a channel to use a brand account's subscriptions and recommendations. Your cookies stay on this iPhone and are only sent to youtube.com. Playback never uses your account. If Google blocks the in-app sign-in, export cookies.txt from a desktop browser and import it here.")
                 }
 
                 Section("Storage") {
@@ -225,6 +230,45 @@ private struct SignInWeb: UIViewRepresentable {
                 Log.add("signed in (\(out.count) cookies)")
                 DispatchQueue.main.async { self.done(out) }
             }
+        }
+    }
+}
+
+/// Lists the channels (main + brand accounts) of the signed-in Google account.
+struct ChannelPicker: View {
+    @State private var items: [InnerTube.Identity] = []
+    @State private var error: String?
+    @State private var loading = true
+    @Environment(\.dismiss) private var dismiss
+    private var store: TubeStore { .shared }
+
+    var body: some View {
+        List {
+            if loading { ProgressView() }
+            if let error { Text(error).foregroundStyle(.secondary) }
+            ForEach(items) { i in
+                Button {
+                    store.useChannel(i)
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        AsyncImage(url: i.photo) { $0.resizable() } placeholder: { Color.gray.opacity(0.3) }
+                            .frame(width: 36, height: 36).clipShape(Circle())
+                        VStack(alignment: .leading) {
+                            Text(i.name).foregroundStyle(.primary)
+                            if !i.handle.isEmpty { Text(i.handle).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        Spacer()
+                        if (store.pageId ?? "") == i.id { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Channel")
+        .task {
+            do { items = try await InnerTube.shared.identities(); if items.isEmpty { error = "No channels found for this account." } }
+            catch { self.error = error.localizedDescription }
+            loading = false
         }
     }
 }
