@@ -559,9 +559,10 @@ struct RecordView: View {
             pauseAll()
             return
         }
-        if countdown != nil { countdown = nil; return } // cancel the countdown
+        if countdown != nil { countdown = nil; camera.setStandby(true); return } // cancel the countdown
         let n = settings.p.countdown
-        if n <= 0 { beginTake() } else { withAnimation { countdown = n }; tick() }
+        // Wake the camera to full frame rate during the countdown so exposure and stabilisation settle.
+        if n <= 0 { beginTake() } else { camera.setStandby(false); withAnimation { countdown = n }; tick() }
     }
 
     private func tick() {

@@ -390,7 +390,8 @@ struct QueueItem: Codable, Identifiable, Hashable {
 
     private func tick(_ t: Double) {
         guard t.isFinite else { return }
-        time = t
+        // Only publish the clock when someone can see it (no SwiftUI work with the screen off).
+        if UIApplication.shared.applicationState != .background || abs(t - time) > 5 { time = t } else { _time = t }
         if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
         if let v = currentVideo {
             handleSegments(t)

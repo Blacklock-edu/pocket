@@ -90,6 +90,8 @@ final class PrompterTextView: UITextView, UITextViewDelegate {
         super.didMoveToWindow()
         if window != nil, link == nil {
             let l = CADisplayLink(target: WeakTarget(self), selector: #selector(WeakTarget.tick(_:)))
+            // Smooth scrolling doesn't need ProMotion's 120 Hz; 60 halves the redraw work.
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
             l.add(to: .main, forMode: .common)
             l.isPaused = !(playing || glideTarget != nil)
             link = l

@@ -51,10 +51,10 @@ final class YTWebSession: NSObject, WKNavigationDelegate {
         return out
     }
 
-    /// Refresh at most every 20 minutes (on launch / when the app comes to the front).
+    /// Refresh at most every 3 hours (on launch / when the app comes to the front). Loading youtube.com is heavy.
     func refreshIfStale() async {
         guard InnerTube.shared.signedIn else { return }
-        if let t = lastRefresh, Date().timeIntervalSince(t) < 20 * 60 { return }
+        if let t = lastRefresh, Date().timeIntervalSince(t) < 3 * 3600 { return }
         await refresh()
     }
 
@@ -143,7 +143,10 @@ final class YTWebSession: NSObject, WKNavigationDelegate {
         """
         let s = (try? await wv.evaluateJavaScript(js)) as? String ?? "{}"
         let cfg = (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] ?? [:]
-        wv.loadHTMLString("", baseURL: nil)
+        // Tear the web view down so its web-content process and timers don't linger.
+        wv.stopLoading()
+        wv.removeFromSuperview()
+        web = nil
         return cfg.isEmpty ? nil : cfg
     }
 

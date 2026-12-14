@@ -54,6 +54,19 @@ final class EarSynth {
     private var voices: [Voice] = []
     private var clock = 0 // samples rendered
     private var started = false
+    /// Pauses the audio engine once everything has rung out, so an idle Earwise uses no audio power.
+    private var idleStop: DispatchWorkItem?
+
+    private func scheduleIdleStop(after seconds: Double) {
+        idleStop?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let busy = self.lock.withLockUnchecked { self.voices.contains { !$0.done } }
+            if busy { self.scheduleIdleStop(after: 1) } else { self.engine.pause() }
+        }
+        idleStop = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: w)
+    }
 
     private init() {}
 
@@ -92,6 +105,8 @@ final class EarSynth {
                                 amp: 0.32 / sqrt(Double(groups[e.t] ?? 1))))
         }
         }
+        let end = events.map { $0.t + $0.d }.max() ?? 0
+        scheduleIdleStop(after: end + 2.5)
     }
 
     func stopAll() {

@@ -55,6 +55,27 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable,
     private var aIn: AVAssetWriterInput?
     private var fileURL: URL?
 
+    // standby (session queue only): while not recording, preview at ≤30 fps and the recorder output gets no frames
+    private var fullFPS = 30
+    private var standby = true
+
+    /// Standby saves a lot of power (sensor, image pipeline and frame delivery) between takes.
+    func setStandby(_ on: Bool) { sessionQueue.async { self.applyStandby(on) } }
+
+    private func applyStandby(_ on: Bool) {
+        standby = on
+        guard let dev = videoDevice else { return }
+        let fps = on ? min(fullFPS, 30) : fullFPS
+        do {
+            try dev.lockForConfiguration()
+            let d = CMTime(value: 1, timescale: CMTimeScale(fps))
+            dev.activeVideoMinFrameDuration = d
+            dev.activeVideoMaxFrameDuration = d
+            dev.unlockForConfiguration()
+        } catch {}
+        videoOut.connection(with: .video)?.isEnabled = !on
+    }
+
     // meters (data queue only)
     private var meter = AudioLevels()
     private var lastMeterPush: CFAbsoluteTime = 0
@@ -179,6 +200,8 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable,
             }
         }
         config = cfg
+        fullFPS = choice.fps
+        applyStandby(standby)
 
         let label: String
         switch choice.height {
@@ -324,6 +347,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable,
         let angle = rotation?.videoRotationAngleForHorizonLevelCapture ?? 90
         recording = true
         recordStart = Date()
+        sessionQueue.async { self.applyStandby(false) }
         let hevc = (config?.hevc ?? true) || hdrActive
         let pcm = config?.pcmAudio ?? false
         dataQueue.async {
@@ -412,6 +436,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable,
 
     private func finishOnMain() {
         DispatchQueue.main.async { self.recording = false; self.recordStart = nil }
+        setStandby(true)
     }
 
     private func save(_ url: URL) {
@@ -536,7 +561,7 @@ final class CameraEngine: NSObject, ObservableObject, @unchecked Sendable,
         meter.right = max(r, meter.right - decay)
 
         let now = CFAbsoluteTimeGetCurrent()
-        if now - lastMeterPush > 1.0 / 25 {
+        if now - lastMeterPush > 1.0 / 15 {
             lastMeterPush = now
             let m = meter
             DispatchQueue.main.async { self.levels = m }
