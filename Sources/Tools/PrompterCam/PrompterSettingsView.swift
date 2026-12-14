@@ -74,7 +74,7 @@ struct PrompterSettingsView: View {
                         dismiss()
                         onAdjustLayout()
                     } label: {
-                        Label("Adjust prompter area", systemImage: "rectangle.dashed")
+                        Label("Adjust layout (prompter and camera size)", systemImage: "rectangle.dashed")
                     }
                 } footer: {
                     Text("Drag the handles to set the prompter's size and the top and bottom of the text.")

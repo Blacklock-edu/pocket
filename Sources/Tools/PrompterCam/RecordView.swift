@@ -23,6 +23,7 @@ struct RecordView: View {
     @State private var orientation: UIInterfaceOrientation = .portrait
     @State private var dragStart: Double?
     @State private var adjusting = false
+    @State private var pinchStart: Double?
 
     var body: some View {
         GeometryReader { geo in
@@ -78,6 +79,9 @@ struct RecordView: View {
         var text: CGRect = .zero
         var topHandle: CGRect = .zero
         var bottomHandle: CGRect = .zero
+        /// Preview height at full size (scale 1), for turning drags into a scale.
+        var previewFullH: CGFloat = 1
+        var previewHandle: CGRect = .zero
 
         init(geo: GeometryProxy, islandLeft: Bool, p: Prefs) {
             let widthFrac = p.promptWidthLandscape, heightFrac = p.promptHeightPortrait
@@ -93,7 +97,9 @@ struct RecordView: View {
                 // in the black space below it (at least 124 pt tall, shrinking the preview if needed).
                 let rw = W - edge - pw
                 let rx = islandLeft ? edge + pw : 0
-                let pvh = min((rw * 9 / 16).rounded(), H - 124)
+                let fullH = min((rw * 9 / 16).rounded(), H - 124)
+                previewFullH = fullH
+                let pvh = (fullH * CGFloat(Self.clampScale(p.previewScaleLandscape))).rounded()
                 let pvw = (pvh * 16 / 9).rounded()
                 if islandLeft {
                     meters = CGRect(x: 0, y: H / 2 + 70, width: edge, height: H / 2 - 70 - max(ins.bottom, 16))
@@ -122,7 +128,9 @@ struct RecordView: View {
                 // Below the prompter: the preview (9:16) on the left, the panel in the black space on the right.
                 let areaY = top + ph
                 let areaH = H - areaY - max(ins.bottom, 8)
-                let pvw = min((areaH * 9 / 16).rounded(), W - 124)
+                let fullW = min((areaH * 9 / 16).rounded(), W - 124)
+                previewFullH = min(areaH, (fullW * 16 / 9).rounded())
+                let pvw = (fullW * CGFloat(Self.clampScale(p.previewScalePortrait))).rounded()
                 let pvh = min(areaH, (pvw * 16 / 9).rounded())
                 preview = CGRect(x: 0, y: areaY, width: pvw, height: pvh)
                 panel = CGRect(x: pvw, y: areaY, width: W - pvw, height: H - areaY)
@@ -132,7 +140,12 @@ struct RecordView: View {
             }
             topHandle = CGRect(x: text.midX - 45, y: text.minY - 4, width: 90, height: 28)
             bottomHandle = CGRect(x: text.midX - 45, y: text.maxY - 24, width: 90, height: 28)
+            // Bottom corner of the preview that faces the panel.
+            let cx = landscape && !islandLeft ? preview.minX : preview.maxX
+            previewHandle = CGRect(x: cx - 22, y: preview.maxY - 22, width: 44, height: 44)
         }
+
+        static func clampScale(_ s: Double) -> Double { min(max(s, 0.35), 1) }
 
         private static func textRect(_ r: CGRect, _ top: Double, _ bottom: Double) -> CGRect {
             let t = min(max(top, 0), 0.85), b = min(max(bottom, t + 0.15), 1)
@@ -160,7 +173,7 @@ struct RecordView: View {
         }
     }
 
-    private enum Handle { case size, top, bottom }
+    private enum Handle { case size, top, bottom, preview }
 
     /// Shown only in "Adjust prompter area" mode.
     @ViewBuilder
@@ -173,6 +186,25 @@ struct RecordView: View {
         handle(.size, rect: f.divider, vertical: f.landscape, f: f, size: size)
         handle(.top, rect: f.topHandle, vertical: false, f: f, size: size)
         handle(.bottom, rect: f.bottomHandle, vertical: false, f: f, size: size)
+        RoundedRectangle(cornerRadius: 4)
+            .stroke(Color.yellow, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            .frame(width: f.preview.width, height: f.preview.height)
+            .offset(x: f.preview.minX, y: f.preview.minY)
+            .allowsHitTesting(false)
+        Image(systemName: "arrow.up.left.and.arrow.down.right")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(.black)
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(Color.yellow))
+            .shadow(color: .black.opacity(0.6), radius: 2)
+            .frame(width: f.previewHandle.width, height: f.previewHandle.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { g in drag(.preview, translation: g.translation, f: f, size: size) }
+                    .onEnded { _ in dragStart = nil }
+            )
+            .offset(x: f.previewHandle.minX, y: f.previewHandle.minY)
         HStack(spacing: 12) {
             Button("Reset") { settings.p.resetLayout() }
                 .buttonStyle(.bordered)
@@ -224,6 +256,12 @@ struct RecordView: View {
             let top = L ? settings.p.textTopLandscape : settings.p.textTopPortrait
             let v = min(max(s0 + Double(t.height / max(f.prompter.height, 1)), top + 0.15), 1)
             if L { settings.p.textBottomLandscape = v } else { settings.p.textBottomPortrait = v }
+        case .preview:
+            // Drag the corner down/out to grow, up/in to shrink.
+            if dragStart == nil { dragStart = L ? settings.p.previewScaleLandscape : settings.p.previewScalePortrait }
+            guard let s0 = dragStart else { return }
+            let v = Frames.clampScale(s0 + Double(t.height / max(f.previewFullH, 1)))
+            if L { settings.p.previewScaleLandscape = v } else { settings.p.previewScalePortrait = v }
         }
     }
 
@@ -437,6 +475,18 @@ struct RecordView: View {
                 }
             }
             .clipped()
+            .contentShape(Rectangle())
+            // Pinch the picture to resize it (any time, even while recording: it only changes the on-screen view).
+            .gesture(
+                MagnifyGesture()
+                    .onChanged { g in
+                        if pinchStart == nil { pinchStart = landscape ? settings.p.previewScaleLandscape : settings.p.previewScalePortrait }
+                        guard let s0 = pinchStart else { return }
+                        let v = Frames.clampScale(s0 * Double(g.magnification))
+                        if landscape { settings.p.previewScaleLandscape = v } else { settings.p.previewScalePortrait = v }
+                    }
+                    .onEnded { _ in pinchStart = nil }
+            )
     }
 
     /// The format badge doubles as a quick menu for resolution, frame rate and codec.

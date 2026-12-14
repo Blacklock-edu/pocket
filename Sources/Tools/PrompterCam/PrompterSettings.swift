@@ -157,6 +157,9 @@ struct Prefs: Codable, Equatable {
     var textBottomLandscape: Double = 1
     var textTopPortrait: Double = 0
     var textBottomPortrait: Double = 1
+    // camera preview size, as a fraction of the largest that fits
+    var previewScalePortrait: Double = 1
+    var previewScaleLandscape: Double = 1
 
     mutating func resetLayout() {
         let d = Prefs()
@@ -166,6 +169,8 @@ struct Prefs: Codable, Equatable {
         textBottomLandscape = d.textBottomLandscape
         textTopPortrait = d.textTopPortrait
         textBottomPortrait = d.textBottomPortrait
+        previewScalePortrait = d.previewScalePortrait
+        previewScaleLandscape = d.previewScaleLandscape
     }
 
     var camera: CameraConfig {
