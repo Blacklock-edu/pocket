@@ -15,6 +15,8 @@ struct VideoSurface: UIViewControllerRepresentable {
         vc.entersFullScreenWhenPlaybackBegins = false
         vc.exitsFullScreenWhenPlaybackEnds = false
         vc.videoGravity = .resizeAspect
+        // Live Text / subject lifting on paused frames runs image analysis: not worth the battery here.
+        vc.allowsVideoFrameAnalysis = false
         vc.view.backgroundColor = .black
         vc.delegate = context.coordinator
         context.coordinator.vc = vc
@@ -43,8 +45,8 @@ struct VideoSurface: UIViewControllerRepresentable {
             }
         }
 
-        func playerViewControllerWillStartPictureInPicture(_ vc: AVPlayerViewController) { pip = true }
-        func playerViewControllerDidStopPictureInPicture(_ vc: AVPlayerViewController) { pip = false }
+        func playerViewControllerWillStartPictureInPicture(_ vc: AVPlayerViewController) { pip = true; PlayerEngine.shared.pipActive = true }
+        func playerViewControllerDidStopPictureInPicture(_ vc: AVPlayerViewController) { pip = false; PlayerEngine.shared.pipActive = false }
         func playerViewController(_ vc: AVPlayerViewController,
                                   restoreUserInterfaceForPictureInPictureStopWithCompletionHandler done: @escaping (Bool) -> Void) {
             PlayerEngine.shared.showWatch = true

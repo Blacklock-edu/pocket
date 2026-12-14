@@ -43,6 +43,11 @@ struct QueueItem: Codable, Identifiable, Hashable {
     var quality: VideoQuality = .auto
     var heights: [Int] = []
     var playingDownload = false
+    /// Picture in Picture is showing the video (set by the player view).
+    @ObservationIgnored var pipActive = false
+    /// Lowest stream variant that still carries full-quality (AAC-LC) audio: used while nobody can see the video.
+    @ObservationIgnored private var backgroundPeak: Double = 0
+    @ObservationIgnored private var lean = false
     private let net = NWPathMonitor()
     private var expensiveNetwork = false
 
@@ -91,6 +96,12 @@ struct QueueItem: Codable, Identifiable, Hashable {
             }
         }
         let nc = NotificationCenter.default
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.setLean(true)
+        }
+        nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.setLean(false)
+        }
         nc.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] n in
             guard let self, (n.object as? AVPlayerItem) === self.player.currentItem else { return }
             self.ended()
@@ -173,6 +184,7 @@ struct QueueItem: Codable, Identifiable, Hashable {
             updateNowPlaying()
 
         case .tube(let v):
+            backgroundPeak = 0
             let dl = Downloads.shared.item(for: v.id)
             hasVideo = dl.map { !$0.audioOnly } ?? (quality != .audio)
             TubeStore.shared.addHistory(v)
@@ -204,6 +216,8 @@ struct QueueItem: Codable, Identifiable, Hashable {
                         Task { @MainActor in
                             if let m = try? await InnerTube.shared.get(s.hls), self.current?.video?.id == v.id {
                                 self.heights = Self.parseHeights(m)
+                                self.backgroundPeak = Self.leanBandwidth(m)
+                                if UIApplication.shared.applicationState == .background { self.setLean(true) }
                             }
                         }
                         if s.length > 0 { self.duration = s.length }
@@ -219,6 +233,7 @@ struct QueueItem: Codable, Identifiable, Hashable {
                     let pi = AVPlayerItem(asset: asset)
                     pi.preferredForwardBufferDuration = 30
                     pi.preferredMaximumResolution = self.quality.size
+                    self.lean = false
                     self.player.replaceCurrentItem(with: pi)
                     if resumeAt > 0 { await self.player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600)) }
                     if Task.isCancelled { return }
@@ -272,6 +287,37 @@ struct QueueItem: Codable, Identifiable, Hashable {
         } else {
             player.currentItem?.preferredMaximumResolution = q.size
         }
+    }
+
+    /// Screen off / app in the background (and no Picture in Picture): drop to the smallest video stream that
+    /// keeps full-quality audio, so the radio and decoder do almost nothing; restore on return.
+    private func setLean(_ on: Bool) {
+        let want = on && !pipActive && current?.isTube == true && !playingDownload && quality != .audio && backgroundPeak > 0
+        guard want != lean, let item = player.currentItem else { lean = want; return }
+        lean = want
+        if want {
+            item.preferredPeakBitRate = backgroundPeak + 1
+            item.preferredMaximumResolution = .zero
+            item.preferredForwardBufferDuration = 120
+        } else {
+            item.preferredPeakBitRate = 0
+            item.preferredMaximumResolution = quality.size
+            item.preferredForwardBufferDuration = 30
+        }
+        Log.add(want ? "background: lean stream" : "foreground: full stream")
+    }
+
+    /// From the HLS master playlist: the cheapest variant whose audio is AAC-LC (not the low-bitrate HE-AAC).
+    private static func leanBandwidth(_ master: String) -> Double {
+        var best = Double.infinity, any = Double.infinity
+        for line in master.components(separatedBy: .newlines) where line.hasPrefix("#EXT-X-STREAM-INF") {
+            guard let r = line.range(of: #"BANDWIDTH=(\d+)"#, options: .regularExpression),
+                  let bw = Double(line[r].dropFirst("BANDWIDTH=".count)) else { continue }
+            any = min(any, bw)
+            if line.contains("mp4a.40.2") { best = min(best, bw) }
+        }
+        let v = best.isFinite ? best : any
+        return v.isFinite ? v : 0
     }
 
     private static func parseHeights(_ master: String) -> [Int] {
@@ -395,7 +441,7 @@ struct QueueItem: Codable, Identifiable, Hashable {
         if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
         if let v = currentVideo {
             handleSegments(t)
-            if Date().timeIntervalSince(lastSave) > 5, isPlaying {
+            if Date().timeIntervalSince(lastSave) > 15, isPlaying {
                 lastSave = Date()
                 if duration > 0 && t > duration * 0.9 {
                     if !markedWatched {
@@ -408,7 +454,7 @@ struct QueueItem: Codable, Identifiable, Hashable {
                 }
                 saveResume()
             }
-        } else if Date().timeIntervalSince(lastSave) > 10, isPlaying {
+        } else if Date().timeIntervalSince(lastSave) > 30, isPlaying {
             lastSave = Date()
             saveResume()
         }
