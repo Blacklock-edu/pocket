@@ -9,7 +9,7 @@ enum ArtKey: Hashable {
     case album(String)
     /// Any image file (video thumbnails saved with downloads).
     case file(String)
-    case none
+    case missing
 }
 
 /// Artwork files, decoded at the size they're shown (ImageIO thumbnails, off the main thread) and kept in a
@@ -29,7 +29,7 @@ final class ArtStore: @unchecked Sendable {
         case .song(let h): return songDir.appendingPathComponent(h + ".jpg")
         case .album(let a): return Paths.art.appendingPathComponent(a.fileSafe + ".jpg")
         case .file(let p): return URL(fileURLWithPath: p)
-        case .none: return nil
+        case .missing: return nil
         }
     }
 
@@ -150,5 +150,5 @@ struct AlbumArt: View {
 struct TrackArt: View {
     var track: Track?
     var px: Int = 160
-    var body: some View { ArtImage(key: track.map { MusicLibrary.shared.artKey($0) } ?? .none, px: px) }
+    var body: some View { ArtImage(key: track.map { MusicLibrary.shared.artKey($0) } ?? .missing, px: px) }
 }

@@ -22,6 +22,12 @@ struct Track: Codable, Identifiable, Hashable {
     var url: URL { Paths.music.appendingPathComponent(file) }
 }
 
+struct Artist: Identifiable, Hashable {
+    var name: String
+    var tracks: [Track]
+    var id: String { name }
+}
+
 struct Album: Identifiable, Hashable {
     var name: String
     var tracks: [Track]
@@ -46,8 +52,8 @@ struct Album: Identifiable, Hashable {
     /// Bumped when artwork changes so art views reload.
     private(set) var artVersion = 0
     private(set) var albumKeys: [String: ArtKey] = [:]
-    /// Albums by artist, artists sorted by name.
-    private(set) var artists: [(name: String, tracks: [Track])] = []
+    /// Songs by artist, artists sorted by name.
+    private(set) var artists: [Artist] = []
 
     private init() {
         tracks = Disk.load("library.json", as: [Track].self) ?? []
@@ -74,7 +80,7 @@ struct Album: Identifiable, Hashable {
         }
         rebuildArtKeys()
         artists = Dictionary(grouping: tracks.filter { !$0.artist.isEmpty }, by: \.artist)
-            .map { (name: $0.key, tracks: $0.value.sorted { Self.cmp($0.title, $1.title) }) }
+            .map { Artist(name: $0.key, tracks: $0.value.sorted { Self.cmp($0.title, $1.title) }) }
             .sorted { Self.cmp($0.name, $1.name) }
     }
 
@@ -83,7 +89,7 @@ struct Album: Identifiable, Hashable {
         for a in albums {
             if ArtStore.shared.exists(.album(a.name)) { keys[a.name] = .album(a.name) }
             else if let h = a.tracks.first(where: { $0.art != nil })?.art { keys[a.name] = .song(h) }
-            else { keys[a.name] = ArtKey.none }
+            else { keys[a.name] = ArtKey.missing }
         }
         albumKeys = keys
     }
@@ -106,7 +112,7 @@ struct Album: Identifiable, Hashable {
 
     private func artFile(_ album: String) -> URL { Paths.art.appendingPathComponent(album.fileSafe + ".jpg") }
 
-    func albumArtKey(_ album: String) -> ArtKey { albumKeys[album] ?? .none }
+    func albumArtKey(_ album: String) -> ArtKey { albumKeys[album] ?? .missing }
     func artKey(_ t: Track) -> ArtKey { t.art.map { .song($0) } ?? albumArtKey(t.album) }
 
     func setArt(_ album: String, data: Data) {

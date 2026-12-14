@@ -143,7 +143,7 @@ struct MusicView: View {
 
         if !lib.artists.isEmpty {
             shelfTitle("Your artists")
-            shelf(Array(lib.artists.prefix(20)), id: \.name) { a in
+            shelf(Array(lib.artists.prefix(20))) { a in
                 Button { nav(.artist(a.name)) } label: { ArtistCard(name: a.name, track: a.tracks.first) }.buttonStyle(.plain)
             }
         }
@@ -156,12 +156,6 @@ struct MusicView: View {
     private func shelf<T: Identifiable, V: View>(_ items: [T], @ViewBuilder _ cell: @escaping (T) -> V) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 14) { ForEach(items) { cell($0) } }.padding(.horizontal, 16)
-        }
-    }
-
-    private func shelf<T, ID: Hashable, V: View>(_ items: [T], id: KeyPath<T, ID>, @ViewBuilder _ cell: @escaping (T) -> V) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 14) { ForEach(items, id: id) { cell($0) } }.padding(.horizontal, 16)
         }
     }
 
@@ -197,9 +191,9 @@ struct MusicView: View {
     }
 
     private var artistList: some View {
-        ForEach(lib.artists, id: \.name) { a in
+        ForEach(lib.artists) { a in
             Button { nav(.artist(a.name)) } label: {
-                LibraryRow(key: a.tracks.first.map { lib.artKey($0) } ?? .none, title: a.name, subtitle: "Artist",
+                LibraryRow(key: a.tracks.first.map { lib.artKey($0) } ?? .missing, title: a.name, subtitle: "Artist",
                            active: engine.currentTrack?.artist == a.name, round: true)
             }
             .buttonStyle(.plain)
@@ -213,9 +207,9 @@ struct MusicView: View {
         }
         let albums = lib.albums.filter { $0.name.localizedCaseInsensitiveContains(q) || $0.artist.localizedCaseInsensitiveContains(q) }
         let artists = lib.artists.filter { $0.name.localizedCaseInsensitiveContains(q) }
-        ForEach(artists.prefix(3), id: \.name) { a in
+        ForEach(Array(artists.prefix(3))) { a in
             Button { nav(.artist(a.name)) } label: {
-                LibraryRow(key: a.tracks.first.map { lib.artKey($0) } ?? .none, title: a.name, subtitle: "Artist", active: false, round: true)
+                LibraryRow(key: a.tracks.first.map { lib.artKey($0) } ?? .missing, title: a.name, subtitle: "Artist", active: false, round: true)
             }.buttonStyle(.plain)
         }
         ForEach(albums.prefix(4)) { a in
@@ -502,7 +496,7 @@ struct ArtistView: View {
         let albums = lib.albums.filter { a in a.tracks.contains { $0.artist == name } }
         let ids = songs.map(\.id)
         let isThis = engine.currentTrack?.artist == name
-        let key = songs.first.map { lib.artKey($0) } ?? .none
+        let key = songs.first.map { lib.artKey($0) } ?? .missing
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ArtImage(key: key, px: 600).frame(width: 200, height: 200).clipShape(Circle())
@@ -561,7 +555,7 @@ struct NowPlayingView: View {
 
     var body: some View {
         let t = engine.currentTrack
-        let key = t.map { MusicLibrary.shared.artKey($0) } ?? .none
+        let key = t.map { MusicLibrary.shared.artKey($0) } ?? .missing
         VStack(spacing: 0) {
             header(t)
             if showQueue {

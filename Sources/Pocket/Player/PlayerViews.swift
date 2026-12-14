@@ -76,7 +76,7 @@ struct NowArt: View {
             } else if let v = item?.video {
                 Thumb(video: v)
             } else {
-                ArtImage(key: .none)
+                ArtImage(key: .missing)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: corner))
@@ -90,7 +90,7 @@ struct MiniPlayer: View {
     var body: some View {
         if let item = engine.current {
             let tube = item.isTube
-            let key = engine.currentTrack.map { MusicLibrary.shared.artKey($0) } ?? .none
+            let key = engine.currentTrack.map { MusicLibrary.shared.artKey($0) } ?? .missing
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
                     NowArt(item: item, corner: 4)
