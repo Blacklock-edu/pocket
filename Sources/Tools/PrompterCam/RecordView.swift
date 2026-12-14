@@ -149,9 +149,9 @@ struct RecordView: View {
             // Bottom corner of the preview that faces the panel.
             let cx = landscape && !islandLeft ? preview.minX : preview.maxX
             previewHandle = CGRect(x: cx - 22, y: preview.maxY - 22, width: 44, height: 44)
-            // Far corner of the panel, clear of the preview's handle.
-            let px = landscape && !islandLeft ? panel.minX + 8 : panel.maxX - 52
-            panelHandle = CGRect(x: px, y: panel.maxY - max(bottomInset, 8) - 44, width: 44, height: 44)
+            // Top middle of the panel: away from the screen's bottom edge (where the home gesture takes the drag)
+            // and just below the preview's and prompter's handles, so it never sits under them.
+            panelHandle = CGRect(x: panel.midX - 22, y: panel.minY + 26, width: 44, height: 44)
         }
 
         static func clampScale(_ s: Double) -> Double { min(max(s, 0.35), 1) }
