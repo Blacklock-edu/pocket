@@ -8,7 +8,8 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [.library(name: "Tools", targets: ["Tools"])],
     dependencies: [
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.6"),
+        // Patched copy (see ../build.sh): upstream excludes its iOS sources when built on Linux.
+        .package(path: "../.vendor/SwiftTerm"),
     ],
     targets: [
         .target(name: "Tools", dependencies: ["SwiftTerm"], swiftSettings: [.swiftLanguageMode(.v5)]),

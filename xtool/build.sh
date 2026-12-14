@@ -18,6 +18,18 @@ apps=("$@"); [ ${#apps[@]} -eq 0 ] && apps=(Pocket Tools)
 n=${BUILD:-$(date +%y%j%H%M)}
 ver=${VERSION:-1.1.$(date +%y%m%d%H)}
 
+# SwiftTerm's manifest drops its Apple/iOS sources whenever the *build machine* is Linux (it checks
+# os(Linux) on the host). Keep a patched copy for cross-compiling to iOS.
+st="$here/.vendor/SwiftTerm"
+if [ ! -f "$st/.patched-1.99.6" ]; then
+  rm -rf "$st"
+  git clone -q --depth 1 --branch v1.99.6 https://github.com/migueldeicaza/SwiftTerm "$st" 2>/dev/null \
+    || git clone -q --depth 1 --branch 1.99.6 https://github.com/migueldeicaza/SwiftTerm "$st"
+  sed -i 's/^#if os(Linux) || os(Windows)$/#if false/' "$st/Package.swift"
+  grep -q '^#if false$' "$st/Package.swift" || { echo "SwiftTerm manifest patch failed"; exit 1; }
+  touch "$st/.patched-1.99.6"
+fi
+
 for app in "${apps[@]}"; do
   echo "== $app $ver"
   cd "$here/$app"
