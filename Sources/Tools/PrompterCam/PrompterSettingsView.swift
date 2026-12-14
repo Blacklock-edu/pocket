@@ -81,7 +81,7 @@ struct PrompterSettingsView: View {
                         Label("Adjust layout (prompter and camera size)", systemImage: "rectangle.dashed")
                     }
                 } footer: {
-                    Text("Drag the handles to set the size of the prompter, camera picture and buttons, and the top and bottom of the text. Portrait and landscape are set separately.")
+                    Text("Drag the handles to set the size of the prompter and camera picture (the buttons fill the space left), and the top and bottom of the text. Portrait and landscape are set separately.")
                 }
 
                 Section {

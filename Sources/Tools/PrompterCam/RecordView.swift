@@ -25,6 +25,8 @@ struct RecordView: View {
     @State private var adjusting = false
     @State private var pinchStart: Double?
     @State private var isLandscape = false
+    /// Natural size of each panel arrangement (true = row), measured as it is shown.
+    @State private var panelSizes: [Bool: CGSize] = [:]
 
     var body: some View {
         GeometryReader { geo in
@@ -83,8 +85,6 @@ struct RecordView: View {
         /// Preview height at full size (scale 1), for turning drags into a scale.
         var previewFullH: CGFloat = 1
         var previewHandle: CGRect = .zero
-        var panelScale: CGFloat = 1
-        var panelHandle: CGRect = .zero
 
         init(geo: GeometryProxy, islandLeft: Bool, p: Prefs) {
             let widthFrac = p.promptWidthLandscape, heightFrac = p.promptHeightPortrait
@@ -92,9 +92,8 @@ struct RecordView: View {
             let ins = geo.safeAreaInsets
             landscape = W > H
             bottomInset = ins.bottom
-            panelScale = CGFloat(Self.clampPanel(landscape ? p.panelScaleLandscape : p.panelScalePortrait))
-            // Room kept for the panel next to a full-size preview; shrinks with the panel.
-            let reserve = (124 * panelScale).rounded()
+            // Least room kept for the panel next to a full-size preview (its contents scale to fit whatever it gets).
+            let reserve: CGFloat = 110
             if landscape {
                 // The safe-area inset is wider than the island itself: hug the island so text sits right by the lens.
                 let edge = max(max(ins.leading, ins.trailing) - 10, 44)
@@ -149,13 +148,10 @@ struct RecordView: View {
             // Bottom corner of the preview that faces the panel.
             let cx = landscape && !islandLeft ? preview.minX : preview.maxX
             previewHandle = CGRect(x: cx - 22, y: preview.maxY - 22, width: 44, height: 44)
-            // Top middle of the panel: away from the screen's bottom edge (where the home gesture takes the drag)
-            // and just below the preview's and prompter's handles, so it never sits under them.
-            panelHandle = CGRect(x: panel.midX - 22, y: panel.minY + 26, width: 44, height: 44)
         }
 
         static func clampScale(_ s: Double) -> Double { min(max(s, 0.35), 1) }
-        static func clampPanel(_ s: Double) -> Double { min(max(s, 0.55), 1.3) }
+
 
         private static func textRect(_ r: CGRect, _ top: Double, _ bottom: Double) -> CGRect {
             let t = min(max(top, 0), 0.85), b = min(max(bottom, t + 0.15), 1)
@@ -176,17 +172,14 @@ struct RecordView: View {
             previewPanel(f)
                 .frame(width: f.preview.width, height: f.preview.height)
                 .offset(x: f.preview.minX, y: f.preview.minY)
-            // The panel is laid out at 1/scale of its space and scaled to fit, so everything in it shrinks or grows together.
             sidePanel(f)
-                .frame(width: f.panel.width / f.panelScale, height: f.panel.height / f.panelScale)
-                .scaleEffect(f.panelScale, anchor: .topLeading)
-                .frame(width: f.panel.width, height: f.panel.height, alignment: .topLeading)
+                .frame(width: f.panel.width, height: f.panel.height)
                 .offset(x: f.panel.minX, y: f.panel.minY)
             if adjusting { adjustOverlay(f, size: geo.size) }
         }
     }
 
-    private enum Handle { case size, top, bottom, preview, panel }
+    private enum Handle { case size, top, bottom, preview }
 
     /// Shown only in "Adjust prompter area" mode.
     @ViewBuilder
@@ -218,26 +211,6 @@ struct RecordView: View {
                     .onEnded { _ in dragStart = nil }
             )
             .offset(x: f.previewHandle.minX, y: f.previewHandle.minY)
-        RoundedRectangle(cornerRadius: 6)
-            .stroke(Color.yellow.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
-            .frame(width: f.panel.width - 6, height: f.panel.height - 6)
-            .offset(x: f.panel.minX + 3, y: f.panel.minY + 3)
-            .allowsHitTesting(false)
-        Image(systemName: "plus.forwardslash.minus")
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(.black)
-            .frame(width: 30, height: 30)
-            .background(Circle().fill(Color.yellow))
-            .shadow(color: .black.opacity(0.6), radius: 2)
-            .frame(width: f.panelHandle.width, height: f.panelHandle.height)
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { g in drag(.panel, translation: g.translation, f: f, size: size) }
-                    .onEnded { _ in dragStart = nil }
-            )
-            .offset(x: f.panelHandle.minX, y: f.panelHandle.minY)
-            .accessibilityLabel("Button size")
         HStack(spacing: 12) {
             Button("Reset") { settings.p.resetLayout(landscape: f.landscape) }
                 .buttonStyle(.bordered)
@@ -295,12 +268,6 @@ struct RecordView: View {
             guard let s0 = dragStart else { return }
             let v = Frames.clampScale(s0 + Double(t.height / max(f.previewFullH, 1)))
             if L { settings.p.previewScaleLandscape = v } else { settings.p.previewScalePortrait = v }
-        case .panel:
-            // Drag down to make the buttons bigger, up to make them smaller (about 270 pt from smallest to biggest).
-            if dragStart == nil { dragStart = L ? settings.p.panelScaleLandscape : settings.p.panelScalePortrait }
-            guard let s0 = dragStart else { return }
-            let v = Frames.clampPanel(s0 + Double(t.height / 270))
-            if L { settings.p.panelScaleLandscape = v } else { settings.p.panelScalePortrait = v }
         }
     }
 
@@ -374,64 +341,66 @@ struct RecordView: View {
         .background(Capsule().fill(Color(white: 0.11)))
     }
 
-    /// Everything that isn't the prompter or the picture, in the black space by the preview:
-    /// below it in landscape, beside it in portrait.
+    /// Everything that isn't the prompter or the picture, in the black space by the preview.
+    /// Two arrangements (a wide row, a tall column); whichever fits the space bigger is used,
+    /// then scaled up or down to fill it.
     @ViewBuilder private func sidePanel(_ f: Frames) -> some View {
-        if f.landscape { bottomPanel(f) } else { rightPanel(f) }
+        // Keep clear of the home indicator bar: its safe-area inset plus a margin, never less than 20 pt.
+        let inset = EdgeInsets(top: 8, leading: 8, bottom: max(f.bottomInset + 8, 20), trailing: 8)
+        let w = max(f.panel.width - inset.leading - inset.trailing, 1)
+        let h = max(f.panel.height - inset.top - inset.bottom, 1)
+        let row = panelSizes[true] ?? CGSize(width: 520, height: 92)
+        let col = panelSizes[false] ?? CGSize(width: 140, height: 330)
+        let wide = min(w / row.width, h / row.height) >= min(w / col.width, h / col.height)
+        let natural = wide ? row : col
+        let scale = min(w / natural.width, h / natural.height, 2.2)
+        Group { if wide { rowPanel } else { columnPanel } }
+            .fixedSize()
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { panelSizes[wide] = $0 }
+            .scaleEffect(scale)
+            .frame(width: w, height: h)
+            .padding(inset)
+            .background(Color.black)
     }
 
-    private func bottomPanel(_ f: Frames) -> some View {
+    private var rowPanel: some View {
         VStack(spacing: 8) {
             HStack(spacing: 14) {
                 BatteryView()
                 audioFormatLabel()
-                Spacer()
+                Spacer(minLength: 8)
                 if !camera.badge.isEmpty { formatMenu }
             }
             HStack(spacing: 12) {
                 controlBar.frame(width: settings.p.voiceFollow ? 230 : 310)
-                Spacer(minLength: 4)
-                RoundIcon(systemName: "arrow.triangle.2.circlepath.camera") { settings.p.front.toggle() }
-                    .disabled(camera.recording).opacity(camera.recording ? 0.4 : 1)
+                flipButton
                 RecordButton(recording: camera.recording, armed: countdown != nil, action: recordTapped)
                 RoundIcon(systemName: "gearshape.fill") { showSettings = true }
             }
-            Spacer(minLength: 0)
         }
-        .padding(.top, 8)
-        .padding(.bottom, max(f.bottomInset / f.panelScale, 8))
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
     }
 
-    private func rightPanel(_ f: Frames) -> some View {
+    private var columnPanel: some View {
         VStack(spacing: 10) {
             HStack(spacing: 10) {
                 BatteryView()
                 audioFormatLabel()
             }
-            .fixedSize()
-            if !camera.badge.isEmpty { formatMenu.minimumScaleFactor(0.7) }
-            HStack(alignment: .top, spacing: 6) {
+            if !camera.badge.isEmpty { formatMenu }
+            HStack(alignment: .center, spacing: 8) {
                 controlColumn
-                VStack(spacing: 0) {
-                    RoundIcon(systemName: "arrow.triangle.2.circlepath.camera") { settings.p.front.toggle() }
-                        .disabled(camera.recording).opacity(camera.recording ? 0.4 : 1)
-                    Spacer(minLength: 10)
+                VStack(spacing: 16) {
+                    flipButton
                     RecordButton(recording: camera.recording, armed: countdown != nil, action: recordTapped)
-                    Spacer(minLength: 10)
                     RoundIcon(systemName: "gearshape.fill") { showSettings = true }
                 }
-                .frame(width: 66)
             }
-            .frame(maxHeight: .infinity, alignment: .top)
         }
-        .padding(.top, 12)
-        .padding(.bottom, max(f.bottomInset / f.panelScale, 12))
-        .padding(.trailing, 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
+    }
+
+    private var flipButton: some View {
+        RoundIcon(systemName: "arrow.triangle.2.circlepath.camera") { settings.p.front.toggle() }
+            .disabled(camera.recording).opacity(camera.recording ? 0.4 : 1)
     }
 
     /// The prompter controls as a vertical strip.
