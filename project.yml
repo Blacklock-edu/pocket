@@ -12,28 +12,35 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    ENABLE_PREVIEWS: NO
+  configs:
+    Release:
+      SWIFT_COMPILATION_MODE: wholemodule
+      SWIFT_OPTIMIZATION_LEVEL: -O
+      GCC_OPTIMIZATION_LEVEL: s
+      DEAD_CODE_STRIPPING: YES
+      STRIP_INSTALLED_PRODUCT: YES
+      STRIP_SWIFT_SYMBOLS: YES
+      DEBUG_INFORMATION_FORMAT: dwarf
+      ASSETCATALOG_COMPILER_OPTIMIZATION: space
 targets:
+  # Videos + Music. Keeps the original bundle id so the existing library, downloads and login carry over.
   Pocket:
     type: application
     platform: iOS
     sources:
-      - path: Sources
-      - path: Resources/Assets.xcassets
-      - path: Resources/Fonts
-      - path: Resources/Koine
-        type: folder
-    dependencies:
-      - package: SwiftTerm
+      - path: Sources/Pocket
+      - path: Sources/Shared
+      - path: Resources/Pocket/Assets.xcassets
     scheme: {}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: edu.blacklock.pocket
-        TARGETED_DEVICE_FAMILY: "1"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        INFOPLIST_FILE: Sources/Info.plist
-        ENABLE_PREVIEWS: NO
+        INFOPLIST_FILE: Sources/Pocket/Info.plist
     info:
-      path: Sources/Info.plist
+      path: Sources/Pocket/Info.plist
       properties:
         CFBundleDisplayName: Pocket
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -49,12 +56,48 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSCameraUsageDescription: Prompter Cam records video of you while you read your script.
-        NSMicrophoneUsageDescription: Prompter Cam records your voice and drives the audio meters and voice follow.
-        NSPhotoLibraryAddUsageDescription: Prompter Cam saves your recordings to Photos.
-        NSSpeechRecognitionUsageDescription: Voice follow listens to you read and scrolls the script to match.
         ITSAppUsesNonExemptEncryption: false
         CFBundleDocumentTypes:
           - CFBundleTypeName: Audio
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.audio]
+
+  # Koine, Earwise, Claude Remote, Prompter Cam.
+  Tools:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/Tools
+      - path: Sources/Shared
+      - path: Resources/Tools/Assets.xcassets
+      - path: Resources/Tools/Fonts
+      - path: Resources/Tools/Koine
+        type: folder
+    dependencies:
+      - package: SwiftTerm
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: edu.blacklock.tools
+        INFOPLIST_FILE: Sources/Tools/Info.plist
+    info:
+      path: Sources/Tools/Info.plist
+      properties:
+        CFBundleDisplayName: Tools
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: ""
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIUserInterfaceStyle: Dark
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: Prompter Cam records video of you while you read your script.
+        NSMicrophoneUsageDescription: Prompter Cam records your voice and drives the audio meters and voice follow.
+        NSPhotoLibraryAddUsageDescription: Prompter Cam saves your recordings to Photos.
+        NSSpeechRecognitionUsageDescription: Voice follow listens to you read and scrolls the script to match.
+        ITSAppUsesNonExemptEncryption: false

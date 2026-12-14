@@ -31,51 +31,65 @@ jobs:
       - name: Build (unsigned)
         run: |
           set -o pipefail
-          xcodebuild -project Pocket.xcodeproj -scheme Pocket -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build -skipPackagePluginValidation -skipMacroValidation \
-            MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | sort -u | head -200 || true
-          test -f build/Build/Products/Release-iphoneos/Pocket.app/Pocket && grep -q "BUILD SUCCEEDED" build.log
+          for APP in Pocket Tools; do
+            xcodebuild -project Pocket.xcodeproj -scheme $APP -configuration Release \
+              -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build -skipPackagePluginValidation -skipMacroValidation \
+              MARKETING_VERSION=$VERSION CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              build 2>&1 | tee build-$APP.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" | sort -u | head -200 || true
+          done
+          cat build-*.log > build.log
+          for APP in Pocket Tools; do
+            test -f build/Build/Products/Release-iphoneos/$APP.app/$APP && grep -q "BUILD SUCCEEDED" build-$APP.log
+          done
 
-      - name: Package .ipa
+      - name: Package .ipa files
         run: |
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Pocket.app Payload/
-          zip -qry Pocket.ipa Payload
-          SIZE=$(stat -f%z Pocket.ipa)
+          for APP in Pocket Tools; do
+            rm -rf Payload && mkdir Payload
+            cp -R build/Build/Products/Release-iphoneos/$APP.app Payload/
+            zip -qry $APP.ipa Payload
+          done
           DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           REPO=${{ github.repository }}
-          jq -n --arg v "$VERSION" --arg b "${{ github.run_number }}" --arg d "$DATE" --argjson s "$SIZE" --arg repo "$REPO" '{
-            name: "Pocket", identifier: "edu.blacklock.pocket.source",
-            apps: [{
-              name: "Pocket", bundleIdentifier: "edu.blacklock.pocket", developerName: "Blacklock",
-              subtitle: "Videos, Music, Koine, Earwise, Claude Remote, Prompter Cam",
-              localizedDescription: "One native app: QuietTube videos, offline music, Koine Greek, Earwise ear training, Claude Remote and Prompter Cam.",
-              iconURL: ("https://raw.githubusercontent.com/" + $repo + "/main/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png"),
-              versions: [{ version: $v, buildVersion: $b, date: $d, size: $s, minOSVersion: "17.0",
-                           downloadURL: ("https://github.com/" + $repo + "/releases/download/latest/Pocket.ipa") }],
-              appPermissions: { entitlements: [], privacy: {
-                NSCameraUsageDescription: "Prompter Cam records video.",
-                NSMicrophoneUsageDescription: "Prompter Cam records audio.",
-                NSPhotoLibraryAddUsageDescription: "Prompter Cam saves recordings to Photos.",
-                NSSpeechRecognitionUsageDescription: "Prompter Cam voice follow." } }
-            }],
-            news: []
-          }' > source.json
+          jq -n --arg v "$VERSION" --arg b "${{ github.run_number }}" --arg d "$DATE" --arg repo "$REPO" \
+            --argjson ps "$(stat -f%z Pocket.ipa)" --argjson ts "$(stat -f%z Tools.ipa)" '
+            def ver($s; $file): [{ version: $v, buildVersion: $b, date: $d, size: $s, minOSVersion: "17.0",
+                                   downloadURL: ("https://github.com/" + $repo + "/releases/download/latest/" + $file) }];
+            def icon($dir): ("https://raw.githubusercontent.com/" + $repo + "/main/Resources/" + $dir + "/Assets.xcassets/AppIcon.appiconset/icon-1024.png");
+            {
+              name: "Pocket", identifier: "edu.blacklock.pocket.source",
+              apps: [
+                { name: "Pocket", bundleIdentifier: "edu.blacklock.pocket", developerName: "Blacklock",
+                  subtitle: "Videos and music",
+                  localizedDescription: "QuietTube videos (ad-free, SponsorBlock, downloads, your subscriptions) and an offline music player.",
+                  iconURL: icon("Pocket"), versions: ver($ps; "Pocket.ipa"),
+                  appPermissions: { entitlements: [], privacy: {} } },
+                { name: "Tools", bundleIdentifier: "edu.blacklock.tools", developerName: "Blacklock",
+                  subtitle: "Koine, Earwise, Claude Remote, Prompter Cam",
+                  localizedDescription: "Koine Greek, Earwise ear training, Claude Remote and Prompter Cam.",
+                  iconURL: icon("Tools"), versions: ver($ts; "Tools.ipa"),
+                  appPermissions: { entitlements: [], privacy: {
+                    NSCameraUsageDescription: "Prompter Cam records video.",
+                    NSMicrophoneUsageDescription: "Prompter Cam records audio.",
+                    NSPhotoLibraryAddUsageDescription: "Prompter Cam saves recordings to Photos.",
+                    NSSpeechRecognitionUsageDescription: "Prompter Cam voice follow." } } }
+              ],
+              news: []
+            }' > source.json
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Pocket-ipa
-          path: Pocket.ipa
+          name: ipas
+          path: "*.ipa"
 
       - name: Publish to the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "Latest build" --notes "Unsigned build of main. Sideload with SideStore, AltStore or Sideloadly."
-          gh release upload latest Pocket.ipa source.json --clobber
-          gh release edit latest --notes "Pocket $VERSION, unsigned build of ${GITHUB_SHA::7} ($(date -u '+%Y-%m-%d %H:%M UTC')). Sideload with SideStore, AltStore or Sideloadly."
+          gh release upload latest Pocket.ipa Tools.ipa source.json --clobber
+          gh release edit latest --notes "Pocket and Tools $VERSION, unsigned builds of ${GITHUB_SHA::7} ($(date -u '+%Y-%m-%d %H:%M UTC')). Sideload with SideStore, AltStore or Sideloadly."
 
       - name: Upload build log on failure
         if: failure()
