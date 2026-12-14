@@ -1,0 +1,15 @@
+version: 1
+bundleID: edu.blacklock.tools
+product: Tools
+infoPath: Info.plist
+iconPath: ../../Resources/Tools/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+resources:
+  - ../../Resources/Tools/Koine
+  - ../../Resources/Tools/Fonts/AtkinsonHyperlegible-Bold.ttf
+  - ../../Resources/Tools/Fonts/AtkinsonHyperlegible-Regular.ttf
+  - ../../Resources/Tools/Fonts/B612-Bold.ttf
+  - ../../Resources/Tools/Fonts/B612-Regular.ttf
+  - ../../Resources/Tools/Fonts/InstrumentSans.ttf
+  - ../../Resources/Tools/Fonts/JetBrainsMono.ttf
+  - ../../Resources/Tools/Fonts/Lexend-VF.ttf
+  - ../../Resources/Tools/Fonts/YoungSerif-Regular.ttf

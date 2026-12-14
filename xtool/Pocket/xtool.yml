@@ -1,0 +1,5 @@
+version: 1
+bundleID: edu.blacklock.pocket
+product: Pocket
+infoPath: Info.plist
+iconPath: ../../Resources/Pocket/Assets.xcassets/AppIcon.appiconset/icon-1024.png
