@@ -160,17 +160,39 @@ struct Prefs: Codable, Equatable {
     // camera preview size, as a fraction of the largest that fits
     var previewScalePortrait: Double = 1
     var previewScaleLandscape: Double = 1
+    // size of the buttons, battery and format panel
+    var panelScalePortrait: Double = 1
+    var panelScaleLandscape: Double = 1
+    // text in landscape (textSize / lineSpacing above are portrait)
+    var textSizeLandscape: Double = 26
+    var lineSpacingLandscape: Double = 1.2
 
-    mutating func resetLayout() {
+    static func sizeKey(_ landscape: Bool) -> WritableKeyPath<Prefs, Double> { landscape ? \.textSizeLandscape : \.textSize }
+    static func spacingKey(_ landscape: Bool) -> WritableKeyPath<Prefs, Double> { landscape ? \.lineSpacingLandscape : \.lineSpacing }
+
+    /// These prefs as seen in one orientation (text size and spacing swapped in for landscape).
+    func oriented(_ landscape: Bool) -> Prefs {
+        var c = self
+        if landscape { c.textSize = textSizeLandscape; c.lineSpacing = lineSpacingLandscape }
+        return c
+    }
+
+    /// Reset the layout of one orientation only.
+    mutating func resetLayout(landscape: Bool) {
         let d = Prefs()
-        promptWidthLandscape = d.promptWidthLandscape
-        promptHeightPortrait = d.promptHeightPortrait
-        textTopLandscape = d.textTopLandscape
-        textBottomLandscape = d.textBottomLandscape
-        textTopPortrait = d.textTopPortrait
-        textBottomPortrait = d.textBottomPortrait
-        previewScalePortrait = d.previewScalePortrait
-        previewScaleLandscape = d.previewScaleLandscape
+        if landscape {
+            promptWidthLandscape = d.promptWidthLandscape
+            textTopLandscape = d.textTopLandscape
+            textBottomLandscape = d.textBottomLandscape
+            previewScaleLandscape = d.previewScaleLandscape
+            panelScaleLandscape = d.panelScaleLandscape
+        } else {
+            promptHeightPortrait = d.promptHeightPortrait
+            textTopPortrait = d.textTopPortrait
+            textBottomPortrait = d.textBottomPortrait
+            previewScalePortrait = d.previewScalePortrait
+            panelScalePortrait = d.panelScalePortrait
+        }
     }
 
     var camera: CameraConfig {
@@ -197,6 +219,9 @@ final class PrompterSettings {
               let defData = try? JSONEncoder().encode(Prefs()),
               var merged = try? JSONSerialization.jsonObject(with: defData) as? [String: Any] else { return Prefs() }
         merged.merge(stored) { _, new in new }
+        // Landscape text settings were shared with portrait before: start them from the old values.
+        if stored["textSizeLandscape"] == nil, let v = stored["textSize"] { merged["textSizeLandscape"] = v }
+        if stored["lineSpacingLandscape"] == nil, let v = stored["lineSpacing"] { merged["lineSpacingLandscape"] = v }
         guard let mergedData = try? JSONSerialization.data(withJSONObject: merged),
               let p = try? JSONDecoder().decode(Prefs.self, from: mergedData) else { return Prefs() }
         return p

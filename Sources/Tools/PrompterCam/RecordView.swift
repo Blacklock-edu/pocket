@@ -24,13 +24,14 @@ struct RecordView: View {
     @State private var dragStart: Double?
     @State private var adjusting = false
     @State private var pinchStart: Double?
+    @State private var isLandscape = false
 
     var body: some View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
             layout(geo, frames: Frames(geo: geo, islandLeft: islandLeft, p: settings.p))
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-                .onChange(of: landscape) { _, _ in refreshOrientation() }
+                .onChange(of: landscape, initial: true) { _, l in isLandscape = l; refreshOrientation() }
         }
         .ignoresSafeArea()
         .background(Color.black)
@@ -39,7 +40,7 @@ struct RecordView: View {
         .overlay { countdownOverlay }
         .overlay(alignment: .top) { toast }
         .sheet(isPresented: $showSettings) {
-            PrompterSettingsView(recording: camera.recording, onAdjustLayout: {
+            PrompterSettingsView(recording: camera.recording, landscape: isLandscape, onAdjustLayout: {
                 prompter.pause()
                 adjusting = true
             })
@@ -82,6 +83,8 @@ struct RecordView: View {
         /// Preview height at full size (scale 1), for turning drags into a scale.
         var previewFullH: CGFloat = 1
         var previewHandle: CGRect = .zero
+        var panelScale: CGFloat = 1
+        var panelHandle: CGRect = .zero
 
         init(geo: GeometryProxy, islandLeft: Bool, p: Prefs) {
             let widthFrac = p.promptWidthLandscape, heightFrac = p.promptHeightPortrait
@@ -89,6 +92,9 @@ struct RecordView: View {
             let ins = geo.safeAreaInsets
             landscape = W > H
             bottomInset = ins.bottom
+            panelScale = CGFloat(Self.clampPanel(landscape ? p.panelScaleLandscape : p.panelScalePortrait))
+            // Room kept for the panel next to a full-size preview; shrinks with the panel.
+            let reserve = (124 * panelScale).rounded()
             if landscape {
                 // The safe-area inset is wider than the island itself: hug the island so text sits right by the lens.
                 let edge = max(max(ins.leading, ins.trailing) - 10, 44)
@@ -97,7 +103,7 @@ struct RecordView: View {
                 // in the black space below it (at least 124 pt tall, shrinking the preview if needed).
                 let rw = W - edge - pw
                 let rx = islandLeft ? edge + pw : 0
-                let fullH = min((rw * 9 / 16).rounded(), H - 124)
+                let fullH = min((rw * 9 / 16).rounded(), H - reserve)
                 previewFullH = fullH
                 let pvh = (fullH * CGFloat(Self.clampScale(p.previewScaleLandscape))).rounded()
                 let pvw = (pvh * 16 / 9).rounded()
@@ -117,7 +123,7 @@ struct RecordView: View {
                 // Lens is halfway up the side: read at that height when the text area allows it.
                 // Lens is halfway up the side: centre the reading line on it (a touch above, where the eyes sit
                 // when looking at the lens), when the text area allows it.
-                let lineH = CGFloat(p.textSize * p.lineSpacing * 1.2)
+                let lineH = CGFloat(p.textSizeLandscape * p.lineSpacingLandscape * 1.2)
                 readingY = min(max((H / 2 - lineH * 0.65).rounded() - text.minY, 8), max(text.height - 40, 8))
             } else {
                 // Start just under the island (its bottom is ~10 pt above the safe-area line), close to the lens.
@@ -128,7 +134,7 @@ struct RecordView: View {
                 // Below the prompter: the preview (9:16) on the left, the panel in the black space on the right.
                 let areaY = top + ph
                 let areaH = H - areaY - max(ins.bottom, 8)
-                let fullW = min((areaH * 9 / 16).rounded(), W - 124)
+                let fullW = min((areaH * 9 / 16).rounded(), W - reserve)
                 previewFullH = min(areaH, (fullW * 16 / 9).rounded())
                 let pvw = (fullW * CGFloat(Self.clampScale(p.previewScalePortrait))).rounded()
                 let pvh = min(areaH, (pvw * 16 / 9).rounded())
@@ -143,9 +149,13 @@ struct RecordView: View {
             // Bottom corner of the preview that faces the panel.
             let cx = landscape && !islandLeft ? preview.minX : preview.maxX
             previewHandle = CGRect(x: cx - 22, y: preview.maxY - 22, width: 44, height: 44)
+            // Far corner of the panel, clear of the preview's handle.
+            let px = landscape && !islandLeft ? panel.minX + 8 : panel.maxX - 52
+            panelHandle = CGRect(x: px, y: panel.maxY - max(bottomInset, 8) - 44, width: 44, height: 44)
         }
 
         static func clampScale(_ s: Double) -> Double { min(max(s, 0.35), 1) }
+        static func clampPanel(_ s: Double) -> Double { min(max(s, 0.55), 1.3) }
 
         private static func textRect(_ r: CGRect, _ top: Double, _ bottom: Double) -> CGRect {
             let t = min(max(top, 0), 0.85), b = min(max(bottom, t + 0.15), 1)
@@ -166,14 +176,17 @@ struct RecordView: View {
             previewPanel(f)
                 .frame(width: f.preview.width, height: f.preview.height)
                 .offset(x: f.preview.minX, y: f.preview.minY)
+            // The panel is laid out at 1/scale of its space and scaled to fit, so everything in it shrinks or grows together.
             sidePanel(f)
-                .frame(width: f.panel.width, height: f.panel.height)
+                .frame(width: f.panel.width / f.panelScale, height: f.panel.height / f.panelScale)
+                .scaleEffect(f.panelScale, anchor: .topLeading)
+                .frame(width: f.panel.width, height: f.panel.height, alignment: .topLeading)
                 .offset(x: f.panel.minX, y: f.panel.minY)
             if adjusting { adjustOverlay(f, size: geo.size) }
         }
     }
 
-    private enum Handle { case size, top, bottom, preview }
+    private enum Handle { case size, top, bottom, preview, panel }
 
     /// Shown only in "Adjust prompter area" mode.
     @ViewBuilder
@@ -205,8 +218,28 @@ struct RecordView: View {
                     .onEnded { _ in dragStart = nil }
             )
             .offset(x: f.previewHandle.minX, y: f.previewHandle.minY)
+        RoundedRectangle(cornerRadius: 6)
+            .stroke(Color.yellow.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [3, 4]))
+            .frame(width: f.panel.width - 6, height: f.panel.height - 6)
+            .offset(x: f.panel.minX + 3, y: f.panel.minY + 3)
+            .allowsHitTesting(false)
+        Image(systemName: "plus.forwardslash.minus")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(.black)
+            .frame(width: 30, height: 30)
+            .background(Circle().fill(Color.yellow))
+            .shadow(color: .black.opacity(0.6), radius: 2)
+            .frame(width: f.panelHandle.width, height: f.panelHandle.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { g in drag(.panel, translation: g.translation, f: f, size: size) }
+                    .onEnded { _ in dragStart = nil }
+            )
+            .offset(x: f.panelHandle.minX, y: f.panelHandle.minY)
+            .accessibilityLabel("Button size")
         HStack(spacing: 12) {
-            Button("Reset") { settings.p.resetLayout() }
+            Button("Reset") { settings.p.resetLayout(landscape: f.landscape) }
                 .buttonStyle(.bordered)
             Button("Done") { adjusting = false }
                 .buttonStyle(.borderedProminent)
@@ -262,13 +295,19 @@ struct RecordView: View {
             guard let s0 = dragStart else { return }
             let v = Frames.clampScale(s0 + Double(t.height / max(f.previewFullH, 1)))
             if L { settings.p.previewScaleLandscape = v } else { settings.p.previewScalePortrait = v }
+        case .panel:
+            // Drag down to make the buttons bigger, up to make them smaller (about 270 pt from smallest to biggest).
+            if dragStart == nil { dragStart = L ? settings.p.panelScaleLandscape : settings.p.panelScalePortrait }
+            guard let s0 = dragStart else { return }
+            let v = Frames.clampPanel(s0 + Double(t.height / 270))
+            if L { settings.p.panelScaleLandscape = v } else { settings.p.panelScalePortrait = v }
         }
     }
 
     // MARK: - prompter
 
     private func prompterColumn(_ f: Frames) -> some View {
-        let p = settings.p
+        let p = settings.p.oriented(f.landscape)
         return PrompterTextRepresentable(
             text: text, prefs: p, readingY: f.readingY,
             alignment: (f.landscape ? p.alignLandscape : p.alignPortrait).ns,
@@ -319,8 +358,8 @@ struct RecordView: View {
                         plus: { s.p.speed = min(300, s.p.speed + 5) })
                     .accessibilityLabel("Scroll speed")
             }
-            stepper(icon: Text("Tt"), minus: { s.p.textSize = max(12, s.p.textSize - 2) },
-                    plus: { s.p.textSize = min(96, s.p.textSize + 2) })
+            stepper(icon: Text("Tt"), minus: { s.p.textSizeLandscape = max(12, s.p.textSizeLandscape - 2) },
+                    plus: { s.p.textSizeLandscape = min(96, s.p.textSizeLandscape + 2) })
                 .accessibilityLabel("Text size")
             voiceIcon
             Button { togglePrompting() } label: {
@@ -360,7 +399,7 @@ struct RecordView: View {
             Spacer(minLength: 0)
         }
         .padding(.top, 8)
-        .padding(.bottom, max(f.bottomInset, 8))
+        .padding(.bottom, max(f.bottomInset / f.panelScale, 8))
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
@@ -389,7 +428,7 @@ struct RecordView: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .padding(.top, 12)
-        .padding(.bottom, max(f.bottomInset, 12))
+        .padding(.bottom, max(f.bottomInset / f.panelScale, 12))
         .padding(.trailing, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)

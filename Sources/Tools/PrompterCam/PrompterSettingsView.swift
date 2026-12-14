@@ -2,6 +2,8 @@ import SwiftUI
 
 struct PrompterSettingsView: View {
     let recording: Bool
+    /// Text size and spacing are set per orientation; these edit the one the phone is in.
+    var landscape = false
     var onAdjustLayout: () -> Void = {}
     @Environment(PrompterSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
@@ -44,10 +46,12 @@ struct PrompterSettingsView: View {
                     Picker("Font", selection: $s.p.font) {
                         ForEach(PrompterFont.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    Stepper("Text size \(Int(s.p.textSize))", value: $s.p.textSize, in: 12...96, step: 2)
+                    let sizeKey = Prefs.sizeKey(landscape), spacingKey = Prefs.spacingKey(landscape)
+                    let o = landscape ? "landscape" : "portrait"
+                    Stepper("Text size (\(o)) \(Int(s.p[keyPath: sizeKey]))", value: $s.p[dynamicMember: sizeKey], in: 12...96, step: 2)
                     VStack(alignment: .leading) {
-                        Text("Line spacing \(s.p.lineSpacing, specifier: "%.2f")")
-                        Slider(value: $s.p.lineSpacing, in: 0.9...2.0, step: 0.05)
+                        Text("Line spacing (\(o)) \(s.p[keyPath: spacingKey], specifier: "%.2f")")
+                        Slider(value: $s.p[dynamicMember: spacingKey], in: 0.9...2.0, step: 0.05)
                     }
                     Picker("Text colour", selection: $s.p.color) {
                         ForEach(TextColor.allCases) { Text($0.rawValue).tag($0) }
@@ -77,7 +81,7 @@ struct PrompterSettingsView: View {
                         Label("Adjust layout (prompter and camera size)", systemImage: "rectangle.dashed")
                     }
                 } footer: {
-                    Text("Drag the handles to set the prompter's size and the top and bottom of the text.")
+                    Text("Drag the handles to set the size of the prompter, camera picture and buttons, and the top and bottom of the text. Portrait and landscape are set separately.")
                 }
 
                 Section {
