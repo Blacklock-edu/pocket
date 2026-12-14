@@ -89,22 +89,22 @@ struct RecordView: View {
                 // The safe-area inset is wider than the island itself: hug the island so text sits right by the lens.
                 let edge = max(max(ins.leading, ins.trailing) - 10, 44)
                 let pw = (W * CGFloat(widthFrac)).rounded()
-                // Island side: meters, prompter, then the preview (16:9, letterboxed in black), then the panel.
-                let panelW: CGFloat = 146
-                let pvw = max(W - edge - pw - panelW, 120)
-                let pvh = min(H, (pvw * 9 / 16).rounded())
-                let pvy = ((H - pvh) / 2).rounded()
+                // Island side: meters, prompter, then the preview (16:9) at the top with the control panel
+                // in the black space below it (at least 124 pt tall, shrinking the preview if needed).
+                let rw = W - edge - pw
+                let rx = islandLeft ? edge + pw : 0
+                let pvh = min((rw * 9 / 16).rounded(), H - 124)
+                let pvw = (pvh * 16 / 9).rounded()
                 if islandLeft {
                     meters = CGRect(x: 0, y: H / 2 + 70, width: edge, height: H / 2 - 70 - max(ins.bottom, 16))
                     prompter = CGRect(x: edge, y: 0, width: pw, height: H)
-                    preview = CGRect(x: edge + pw, y: pvy, width: pvw, height: pvh)
-                    panel = CGRect(x: edge + pw + pvw, y: 0, width: W - edge - pw - pvw, height: H)
+                    preview = CGRect(x: rx, y: 0, width: pvw, height: pvh)
                 } else {
-                    panel = CGRect(x: 0, y: 0, width: W - edge - pw - pvw, height: H)
-                    preview = CGRect(x: panel.maxX, y: pvy, width: pvw, height: pvh)
-                    prompter = CGRect(x: panel.maxX + pvw, y: 0, width: pw, height: H)
+                    preview = CGRect(x: rw - pvw, y: 0, width: pvw, height: pvh)
+                    prompter = CGRect(x: rw, y: 0, width: pw, height: H)
                     meters = CGRect(x: prompter.maxX, y: H / 2 + 70, width: edge, height: H / 2 - 70 - max(ins.bottom, 16))
                 }
+                panel = CGRect(x: rx, y: pvh, width: rw, height: H - pvh)
                 let bx = islandLeft ? prompter.maxX : prompter.minX
                 divider = CGRect(x: bx - 14, y: H / 2 - 45, width: 28, height: 90)
                 text = Self.textRect(prompter, p.textTopLandscape, p.textBottomLandscape)
@@ -248,10 +248,88 @@ struct RecordView: View {
         .clipped()
     }
 
-    /// Everything that isn't the prompter or the picture, in the black strip beside the preview.
-    private func sidePanel(_ f: Frames) -> some View {
-        let outer: Edge.Set = f.landscape ? (islandLeft ? .trailing : .leading) : .trailing
-        return VStack(spacing: 10) {
+    private var voiceIcon: some View {
+        let on = settings.p.voiceFollow
+        let hearing = on && listening && Date().timeIntervalSince(heardAt) < 1.5
+        return Button { settings.p.voiceFollow.toggle() } label: {
+            Image(systemName: "waveform")
+                .symbolEffect(.variableColor.iterative, isActive: hearing)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(on ? Color.green : Color.gray)
+                .frame(width: 38, height: 34)
+        }
+        .accessibilityLabel(on ? "Voice follow on" : "Voice follow off")
+    }
+
+    private var controlBar: some View {
+        @Bindable var s = settings
+        let active = settings.p.voiceFollow ? listening : prompter.playing
+        return HStack(spacing: 0) {
+            Button { dismiss() } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
+                    Text("Scripts").font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(Color.accentColor)
+                .padding(.leading, 8)
+                .padding(.trailing, 4)
+                .frame(height: 34)
+            }
+            .fixedSize()
+            if !settings.p.voiceFollow {
+                stepper(icon: Image(systemName: "bolt.fill"), minus: { s.p.speed = max(5, s.p.speed - 5) },
+                        plus: { s.p.speed = min(300, s.p.speed + 5) })
+                    .accessibilityLabel("Scroll speed")
+            }
+            stepper(icon: Text("Tt"), minus: { s.p.textSize = max(12, s.p.textSize - 2) },
+                    plus: { s.p.textSize = min(96, s.p.textSize + 2) })
+                .accessibilityLabel("Text size")
+            voiceIcon
+            Button { togglePrompting() } label: {
+                Image(systemName: active ? "pause.fill" : "play.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 36)
+        .background(Capsule().fill(Color(white: 0.11)))
+    }
+
+    /// Everything that isn't the prompter or the picture, in the black space by the preview:
+    /// below it in landscape, beside it in portrait.
+    @ViewBuilder private func sidePanel(_ f: Frames) -> some View {
+        if f.landscape { bottomPanel(f) } else { rightPanel(f) }
+    }
+
+    private func bottomPanel(_ f: Frames) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 14) {
+                BatteryView()
+                audioFormatLabel()
+                Spacer()
+                if !camera.badge.isEmpty { formatMenu }
+            }
+            HStack(spacing: 12) {
+                controlBar.frame(width: settings.p.voiceFollow ? 230 : 310)
+                Spacer(minLength: 4)
+                RoundIcon(systemName: "arrow.triangle.2.circlepath.camera") { settings.p.front.toggle() }
+                    .disabled(camera.recording).opacity(camera.recording ? 0.4 : 1)
+                RecordButton(recording: camera.recording, armed: countdown != nil, action: recordTapped)
+                RoundIcon(systemName: "gearshape.fill") { showSettings = true }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, max(f.bottomInset, 8))
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black)
+    }
+
+    private func rightPanel(_ f: Frames) -> some View {
+        VStack(spacing: 10) {
             HStack(spacing: 10) {
                 BatteryView()
                 audioFormatLabel()
@@ -272,9 +350,9 @@ struct RecordView: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
-        .padding(.top, f.landscape ? max(f.bottomInset, 12) : 12)
+        .padding(.top, 12)
         .padding(.bottom, max(f.bottomInset, 12))
-        .padding(outer, f.landscape ? 10 : 6)
+        .padding(.trailing, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
     }
