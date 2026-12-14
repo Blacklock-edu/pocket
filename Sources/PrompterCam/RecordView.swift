@@ -107,7 +107,10 @@ struct RecordView: View {
                 audioLabel = CGPoint(x: meters.midX, y: (H / 2 - 70 + 24) / 2)
                 text = Self.textRect(prompter, p.textTopLandscape, p.textBottomLandscape)
                 // Lens is halfway up the side: read at that height when the text area allows it.
-                readingY = min(max((H * 0.42).rounded() - text.minY, 8), max(text.height - 40, 8))
+                // Lens is halfway up the side: centre the reading line on it (a touch above, where the eyes sit
+                // when looking at the lens), when the text area allows it.
+                let lineH = CGFloat(p.textSize * p.lineSpacing * 1.2)
+                readingY = min(max((H / 2 - lineH * 0.65).rounded() - text.minY, 8), max(text.height - 40, 8))
             } else {
                 // Start just under the island (its bottom is ~10 pt above the safe-area line), close to the lens.
                 let top = max(ins.top - 10, 20)

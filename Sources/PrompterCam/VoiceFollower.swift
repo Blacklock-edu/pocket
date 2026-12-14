@@ -164,7 +164,8 @@ final class VoiceFollower {
         if target < cursor && bestScore < 2.4 { return }
         if target > cursor + 25 && bestScore < 2.8 { return }
         cursor = target
-        onPosition?(starts[bestJ])
+        // Put the words you're about to say on the reading line, not the one you just said.
+        onPosition?(starts[min(bestJ + 2, starts.count - 1)])
     }
 
     // MARK: - text helpers
