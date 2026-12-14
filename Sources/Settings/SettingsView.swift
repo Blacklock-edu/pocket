@@ -50,7 +50,10 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    if store.signedIn {
+                    if store.signedIn && store.sessionExpired {
+                        Label("YouTube signed this session out", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Button("Sign in again") { signIn = true }
+                    } else if store.signedIn {
                         Label("Signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                         NavigationLink {
                             ChannelPicker()
@@ -205,30 +208,43 @@ private struct SignInWeb: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(done: done) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let cfg = WKWebViewConfiguration()
-        cfg.websiteDataStore = .nonPersistent()
-        let wv = WKWebView(frame: .zero, configuration: cfg)
-        wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1"
+        // The account's persistent web store (YTWebSession keeps it fresh later), emptied for a clean sign-in.
+        let session = YTWebSession.shared
+        let wv = WKWebView(frame: .zero, configuration: session.configuration())
+        wv.customUserAgent = YTWebSession.mobileUA
         wv.navigationDelegate = context.coordinator
-        wv.load(URLRequest(url: URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F")!))
+        let coord = context.coordinator
+        coord.web = wv
+        Task { @MainActor in
+            await session.clear()
+            session.dataStore.httpCookieStore.add(coord)
+            wv.load(URLRequest(url: URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&passive=true&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3D%252F")!))
+        }
         return wv
     }
     func updateUIView(_ wv: WKWebView, context: Context) {}
+    static func dismantleUIView(_ wv: WKWebView, coordinator: Coordinator) {
+        YTWebSession.shared.dataStore.httpCookieStore.remove(coordinator)
+    }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKHTTPCookieStoreObserver {
         let done: ([String: String]) -> Void
+        weak var web: WKWebView?
         var finished = false
         init(done: @escaping ([String: String]) -> Void) { self.done = done }
 
-        func webView(_ wv: WKWebView, didFinish navigation: WKNavigation!) {
-            guard !finished, wv.url?.host?.hasSuffix("youtube.com") == true else { return }
-            wv.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
-                var out: [String: String] = [:]
-                for c in cookies where c.domain.hasSuffix("youtube.com") { out[c.name] = c.value }
+        func webView(_ wv: WKWebView, didFinish navigation: WKNavigation!) { check() }
+        func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { check() }
+
+        /// Done once YouTube's login cookie exists (Google sets it on .youtube.com at the end of sign-in).
+        private func check() {
+            guard !finished else { return }
+            Task { @MainActor in
+                let out = await YTWebSession.shared.cookies()
                 guard out["SAPISID"] != nil || out["__Secure-3PAPISID"] != nil, !self.finished else { return }
                 self.finished = true
                 Log.add("signed in (\(out.count) cookies)")
-                DispatchQueue.main.async { self.done(out) }
+                self.done(out)
             }
         }
     }
@@ -244,12 +260,14 @@ struct ChannelPicker: View {
 
     var body: some View {
         List {
-            if loading { ProgressView() }
+            if loading || store.switching { ProgressView().frame(maxWidth: .infinity) }
             if let error { Text(error).foregroundStyle(.secondary) }
             ForEach(items) { i in
                 Button {
-                    store.useChannel(i)
-                    dismiss()
+                    Task {
+                        let ok = await store.useChannel(i)
+                        if ok { dismiss() } else { error = "YouTube didn't confirm the switch to \(i.name). Using it anyway; if the feeds don't change, sign out and in again." }
+                    }
                 } label: {
                     HStack(spacing: 12) {
                         AsyncImage(url: i.photo) { $0.resizable() } placeholder: { Color.gray.opacity(0.3) }
@@ -259,14 +277,15 @@ struct ChannelPicker: View {
                             if !i.handle.isEmpty { Text(i.handle).font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
-                        if (store.pageId ?? "") == i.id { Image(systemName: "checkmark") }
+                        if (store.pageId ?? "") == i.id { Image(systemName: "checkmark").foregroundStyle(.primary) }
                     }
                 }
             }
         }
         .navigationTitle("Channel")
         .task {
-            do { items = try await InnerTube.shared.identities(); if items.isEmpty { error = "No channels found for this account." } }
+            await YTWebSession.shared.refresh()
+            do { items = try await InnerTube.shared.identities(); Log.add("channels: \(items.count)"); if items.isEmpty { error = "No channels found for this account." } }
             catch { self.error = error.localizedDescription }
             loading = false
         }

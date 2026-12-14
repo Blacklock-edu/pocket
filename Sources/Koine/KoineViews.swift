@@ -1,9 +1,9 @@
 import SwiftUI
 
 private enum K {
-    static let bg = Color(red: 0.09, green: 0.08, blue: 0.07)
-    static let surface = Color(red: 0.13, green: 0.125, blue: 0.11)
-    static let line = Color(red: 0.21, green: 0.2, blue: 0.17)
+    static let bg = Color.black
+    static let surface = Color(red: 0.075, green: 0.07, blue: 0.065)
+    static let line = Color(red: 0.17, green: 0.16, blue: 0.14)
     static let accent = Color(red: 0.98, green: 0.57, blue: 0.24)
     static let ok = Color(red: 0.29, green: 0.87, blue: 0.5)
     static let okBg = Color(red: 0.07, green: 0.19, blue: 0.11)
@@ -86,7 +86,7 @@ private struct KoineHome: View {
                         Text("Erasmian").tag(PronSystem.erasmian)
                     }.pickerStyle(.segmented)
                     Toggle("Show IPA", isOn: Binding(get: { progress.d.showIpa }, set: { progress.d.showIpa = $0 }))
-                    Text("Audio uses modern Greek pronunciation.").font(.footnote).foregroundStyle(.secondary)
+                    Text(KoineAudio.shared.voiceNote).font(.footnote).foregroundStyle(.secondary)
                 }
                 Text("Text: SBLGNT · Morphology: MorphGNT (CC BY-SA) · Glosses: Dodson (public domain) · Voice: MMS-TTS (CC BY-NC)")
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)

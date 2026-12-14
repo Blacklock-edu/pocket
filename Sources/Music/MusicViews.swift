@@ -124,6 +124,7 @@ struct AlbumView: View {
                     HStack(spacing: 12) {
                         Button { engine.playTracks(a.tracks.map(\.id), shuffle: false) } label: {
                             Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
+                                .foregroundStyle(AppSettings.shared.accent.ink)
                         }.buttonStyle(.borderedProminent)
                         Button { engine.playTracks(a.tracks.map(\.id), start: Int.random(in: 0..<a.tracks.count), shuffle: true) } label: {
                             Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)

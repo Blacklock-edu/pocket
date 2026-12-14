@@ -56,7 +56,7 @@ struct WatchView: View {
             if let e = engine.error {
                 VStack(spacing: 10) {
                     Text(e).font(.footnote).multilineTextAlignment(.center)
-                    Button("Retry") { engine.playVideo(v) }.buttonStyle(.borderedProminent)
+                    Button { engine.playVideo(v) } label: { Text("Retry").foregroundStyle(settings.accent.ink) }.buttonStyle(.borderedProminent)
                 }
                 .padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(.black.opacity(0.8))
             }
@@ -71,6 +71,7 @@ struct WatchView: View {
                 } label: {
                     Label("Skip \(sbCategories.first { $0.id == s.cat }?.label.lowercased() ?? s.cat)", systemImage: "forward.end.fill")
                         .font(.footnote.weight(.semibold))
+                        .foregroundStyle(settings.accent.ink)
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(10)

@@ -38,6 +38,7 @@ struct PocketApp: App {
 enum AppTab: String, Hashable { case videos, music, more }
 
 struct RootView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var tab: AppTab = AppTab(rawValue: UserDefaults.standard.string(forKey: "tab") ?? "") ?? .videos
     private var engine: PlayerEngine { .shared }
     private var settings: AppSettings { .shared }
@@ -67,6 +68,10 @@ struct RootView: View {
         .tint(settings.accent)
         .preferredColorScheme(.dark)
         .task { engine.restore() }
+        .task { await YTWebSession.shared.refreshIfStale() }
+        .onChange(of: scenePhase) { _, p in
+            if p == .active { Task { await YTWebSession.shared.refreshIfStale() } }
+        }
     }
 }
 

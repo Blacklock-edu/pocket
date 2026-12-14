@@ -97,17 +97,26 @@ final class RSSParser: NSObject, XMLParserDelegate {
     var feedUpdated: Date? = UserDefaults.standard.object(forKey: "feedUpdated") as? Date
     var feedLoading = false
     var signedIn = InnerTube.shared.signedIn
+    /// Cookies are saved but YouTube says they no longer sign in.
+    var sessionExpired = false
+    var switching = false
     /// Selected channel (brand account) for home and subscriptions; nil = the account's main channel.
     var pageId: String? = InnerTube.shared.pageId
     var channelName: String? = UserDefaults.standard.string(forKey: "ytPageName")
 
-    func useChannel(_ i: InnerTube.Identity) {
-        InnerTube.shared.pageId = i.id.isEmpty ? nil : i.id
+    /// Switch the account's channel the way youtube.com does, then reload the feed.
+    @MainActor func useChannel(_ i: InnerTube.Identity) async -> Bool {
+        switching = true
+        defer { switching = false }
+        let want = i.id.isEmpty ? nil : i.id
+        let ok = await YTWebSession.shared.switchChannel(to: want)
+        if !ok { InnerTube.shared.pageId = want }   // fall back to the headers alone
         pageId = InnerTube.shared.pageId
         channelName = i.name
         UserDefaults.standard.set(i.name, forKey: "ytPageName")
         feed = []
-        Task { await refreshFeed() }
+        await refreshFeed()
+        return ok
     }
 
     private init() {
@@ -155,6 +164,11 @@ final class RSSParser: NSObject, XMLParserDelegate {
     func signIn(cookies: [String: String]) {
         InnerTube.shared.cookies = cookies
         signedIn = InnerTube.shared.signedIn
+        sessionExpired = false
+        Task { @MainActor in
+            await YTWebSession.shared.refresh()
+            self.pageId = InnerTube.shared.pageId
+        }
     }
 
     func signOut() {
@@ -163,6 +177,8 @@ final class RSSParser: NSObject, XMLParserDelegate {
         pageId = nil; channelName = nil
         UserDefaults.standard.removeObject(forKey: "ytPageName")
         signedIn = false
+        sessionExpired = false
+        Task { @MainActor in await YTWebSession.shared.clear() }
     }
 
     /// Takeout subscriptions.csv: "Channel Id,Channel Url,Channel Title".

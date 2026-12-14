@@ -74,7 +74,9 @@ struct TubeView: View {
                 videoList(store.feed.filter { !settings.hideWatched || !store.watched.contains($0.id) })
             }
         case .home:
-            if !store.signedIn {
+            if store.signedIn && store.sessionExpired {
+                EmptyNote(icon: "person.crop.circle.badge.exclamationmark", title: "YouTube signed you out", detail: "Settings › YouTube account › Sign in again.").listRowSeparator(.hidden)
+            } else if !store.signedIn {
                 EmptyNote(icon: "house", title: "Sign in for your home page", detail: "Settings › YouTube account.").listRowSeparator(.hidden)
             } else if let homeError {
                 EmptyNote(icon: "exclamationmark.triangle", title: "Couldn't load home", detail: homeError).listRowSeparator(.hidden)

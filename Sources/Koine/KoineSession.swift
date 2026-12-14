@@ -84,28 +84,50 @@ enum KoineLessons {
     }
 }
 
-/// Plays pre-generated MMS-TTS clips (modern Greek); falls back to the system el-GR voice.
+/// Speaks Greek with the iPhone's own Greek voice (best quality installed), which pronounces modern Greek
+/// correctly; the bundled MMS-TTS clips are only a fallback for phones without a Greek voice.
 final class KoineAudio {
     static let shared = KoineAudio()
     private var player: AVAudioPlayer?
     private let synth = AVSpeechSynthesizer()
 
-    private func play(_ path: String, fallback: String) {
+    private lazy var voice: AVSpeechSynthesisVoice? = AVSpeechSynthesisVoice.speechVoices()
+        .filter { $0.language.hasPrefix("el") }
+        .max { $0.quality.rawValue < $1.quality.rawValue }
+
+    var voiceNote: String {
+        guard let v = voice else { return "Audio uses modern Greek pronunciation." }
+        let q = v.quality == .default ? " For a more natural voice, download an Enhanced or Premium Greek voice in Settings › Accessibility › Read & Speak › Voices › Greek." : ""
+        return "Audio: \(v.name), modern Greek pronunciation.\(q)"
+    }
+
+    private func activate() {
+        let s = AVAudioSession.sharedInstance()
+        try? s.setCategory(.playback, mode: .spokenAudio)
+        try? s.setActive(true)
+    }
+
+    private func play(_ path: String, text: String, rate: Float) {
         player?.stop()
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        synth.stopSpeaking(at: .immediate)
+        activate()
+        if let voice {
+            let u = AVSpeechUtterance(string: KoinePron.toMonotonic(text))
+            u.voice = voice
+            u.rate = AVSpeechUtteranceDefaultSpeechRate * rate
+            u.preUtteranceDelay = 0.05
+            synth.speak(u)
+            return
+        }
         let url = KoineData.root.appendingPathComponent(path)
         if let p = try? AVAudioPlayer(contentsOf: url) {
             player = p
-            p.play()
-        } else {
-            synth.stopSpeaking(at: .immediate)
-            let u = AVSpeechUtterance(string: KoinePron.toMonotonic(fallback))
-            u.voice = AVSpeechSynthesisVoice(language: "el-GR")
-            synth.speak(u)
+            p.prepareToPlay()
+            // Start slightly in the future so the audio route is up before the first syllable.
+            p.play(atTime: p.deviceCurrentTime + 0.12)
         }
     }
 
-    func word(_ w: KWord) { play("audio/w/\(w.id).mp3", fallback: w.lemma) }
-    func verse(_ i: Int, text: String) { play("audio/v/\(i).mp3", fallback: text) }
+    func word(_ w: KWord) { play("audio/w/\(w.id).mp3", text: KoineData.cleanLemma(w.lemma), rate: 0.85) }
+    func verse(_ i: Int, text: String) { play("audio/v/\(i).mp3", text: text, rate: 0.9) }
 }

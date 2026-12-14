@@ -18,7 +18,17 @@ enum YTError: LocalizedError {
 final class InnerTube {
     static let shared = InnerTube()
 
-    static let webVersion = "2.20260708.00.00"
+    static let defaultWebVersion = "2.20260708.00.00"
+    /// youtube.com's current client version (read from the page by YTWebSession).
+    var webVersion: String {
+        get { UserDefaults.standard.string(forKey: "ytWebVersion") ?? Self.defaultWebVersion }
+        set { UserDefaults.standard.set(newValue, forKey: "ytWebVersion") }
+    }
+    /// Which signed-in Google account in the cookie jar (X-Goog-AuthUser).
+    var sessionIndex: Int {
+        get { UserDefaults.standard.integer(forKey: "ytSessionIndex") }
+        set { UserDefaults.standard.set(newValue, forKey: "ytSessionIndex") }
+    }
     static let safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
     static let origin = "https://www.youtube.com"
 
@@ -30,7 +40,7 @@ final class InnerTube {
         return URLSession(configuration: c)
     }()
 
-    var web: [String: Any] { ["clientName": "WEB", "clientVersion": Self.webVersion, "hl": "en", "gl": "GB"] }
+    var web: [String: Any] { ["clientName": "WEB", "clientVersion": webVersion, "hl": "en", "gl": "GB"] }
     var visionOS: [String: Any] {
         ["clientName": "VISIONOS", "clientVersion": "1.02", "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
          "userAgent": Self.safariUA, "osName": "visionOS", "osVersion": "26.5.23O471", "hl": "en", "gl": "GB"]
@@ -70,7 +80,11 @@ final class InnerTube {
         var seen = Set<String>()
         return r.all("accountItem").compactMap { a in
             let tokens = a["serviceEndpoint"]["selectActiveIdentityEndpoint"]["supportedTokens"].array
-            let pid = tokens.first { $0["pageIdToken"].exists }?["pageIdToken"]["pageId"].string ?? ""
+            var pid = tokens.first { $0["pageIdToken"].exists }?["pageIdToken"]["pageId"].string ?? ""
+            if pid.isEmpty, let u = tokens.compactMap({ $0["accountSigninToken"]["signinUrl"].string }).first,
+               let q = URLComponents(string: "https://www.youtube.com" + u)?.queryItems?.first(where: { $0.name == "pageid" })?.value {
+                pid = q
+            }
             guard seen.insert(pid).inserted else { return nil }
             return Identity(id: pid, name: a["accountName"].text, handle: a["channelHandle"].text,
                             photo: a["accountPhoto"]["thumbnails"][0]["url"].string.flatMap(URL.init(string:)))
@@ -86,7 +100,7 @@ final class InnerTube {
             "Cookie": c.map { "\($0.key)=\($0.value)" }.joined(separator: "; "),
             "Authorization": "SAPISIDHASH \(ts)_\(hash)",
             "X-Origin": Self.origin, "Origin": Self.origin, "Referer": Self.origin + "/",
-            "X-Goog-AuthUser": "0", "X-Youtube-Client-Name": "1", "X-Youtube-Client-Version": Self.webVersion,
+            "X-Goog-AuthUser": String(sessionIndex), "X-Youtube-Client-Name": "1", "X-Youtube-Client-Version": webVersion,
         ]
         if asPage, let p = pageId { h["X-Goog-PageId"] = p }
         return h
@@ -104,6 +118,20 @@ final class InnerTube {
             out[f[5]] = f[6]
         }
         return out
+    }
+
+    /// Google rotates login cookies in responses; keep the new values (deletions are ignored).
+    private func keepRotatedCookies(_ http: HTTPURLResponse) {
+        let fields = http.allHeaderFields.reduce(into: [String: String]()) { d, kv in
+            if let k = kv.key as? String, let v = kv.value as? String { d[k] = v }
+        }
+        let set = HTTPCookie.cookies(withResponseHeaderFields: fields, for: URL(string: Self.origin)!)
+            .filter { ($0.expiresDate ?? .distantFuture) > Date() && !$0.value.isEmpty }
+        guard !set.isEmpty else { return }
+        var c = cookies
+        var changed = false
+        for k in set where c[k.name] != k.value { c[k.name] = k.value; changed = true }
+        if changed { cookies = c }
     }
 
     // MARK: transport
@@ -126,6 +154,7 @@ final class InnerTube {
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let (data, resp) = try await anon.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if auth, let http = resp as? HTTPURLResponse { keepRotatedCookies(http) }
         guard code == 200 else {
             if auth && (code == 401 || code == 403) { Log.add("\(endpoint): auth rejected (\(code))") }
             throw YTError.http(endpoint, code)

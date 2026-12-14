@@ -96,6 +96,13 @@ func ago(_ d: Date?) -> String {
 }
 
 extension Color {
+    /// Black or white, whichever reads on top of this colour.
+    var ink: Color {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return 0.299 * r + 0.587 * g + 0.114 * b > 0.6 ? .black : .white
+    }
+
     init(hex: String) {
         var s = hex.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("#") { s.removeFirst() }
