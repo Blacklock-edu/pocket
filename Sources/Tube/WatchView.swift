@@ -167,6 +167,7 @@ struct WatchView: View {
                         }
                     }
                 } label: { pillLabel(speedLabel(settings.videoSpeed), "gauge.with.dots.needle.50percent") }
+                qualityMenu
                 ShareLink(item: v.watchURL) { pillLabel("Share", "square.and.arrow.up") }
                 RoutePicker().frame(width: 36, height: 32)
             }
@@ -184,6 +185,23 @@ struct WatchView: View {
             Menu {
                 ForEach(DownloadQuality.allCases) { q in Button(q.rawValue) { Downloads.shared.start(v, quality: q) } }
             } label: { pillLabel("Download", "arrow.down.circle") }
+        }
+    }
+
+    @ViewBuilder private var qualityMenu: some View {
+        if !engine.playingDownload {
+            let offered = engine.heights
+            let options = VideoQuality.allCases.filter { q in
+                guard let h = q.height else { return true }
+                return offered.isEmpty ? q.height! <= 1080 : offered.contains(h)
+            }
+            Menu {
+                ForEach(options) { q in
+                    Button { engine.setQuality(q) } label: {
+                        if engine.quality == q { Label(q.label, systemImage: "checkmark") } else { Text(q.label) }
+                    }
+                }
+            } label: { pillLabel(engine.quality.label, engine.quality.icon) }
         }
     }
 

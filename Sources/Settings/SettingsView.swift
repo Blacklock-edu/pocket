@@ -41,12 +41,18 @@ struct SettingsView: View {
                     }
                     Toggle("Picture in Picture on swipe home", isOn: $s.autoPiP)
                     Toggle("Hide watched in Subs", isOn: $s.hideWatched)
+                    Picker("Quality on Wi-Fi", selection: $s.qualityWifi) {
+                        ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
+                    }
+                    Picker("Quality on mobile data", selection: $s.qualityCellular) {
+                        ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
+                    }
                     Picker("Download quality", selection: $s.downloadQuality) {
                         ForEach(DownloadQuality.allCases) { Text($0.rawValue).tag($0) }
                     }
                     NavigationLink("SponsorBlock") { SponsorBlockSettings() }
                 } header: { Text("Videos") } footer: {
-                    Text("Videos keep playing as audio when the screen is off or you leave the app. Lock-screen controls skip ±15 s.")
+                    Text("Quality applies to each new video; change it for the current one from the player. A resolution is the most it will use; Sound only streams just the audio, which saves data. Videos keep playing as audio when the screen is off or you leave the app. Lock-screen controls skip ±15 s.")
                 }
 
                 Section {

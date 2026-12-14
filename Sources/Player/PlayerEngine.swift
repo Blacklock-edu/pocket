@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import Network
 import MediaPlayer
 import UIKit
 import Observation
@@ -38,6 +39,12 @@ struct QueueItem: Codable, Identifiable, Hashable {
     var loading = false
     var error: String?
     var hasVideo = false
+    /// Quality of the current video, and the picture heights its stream offers.
+    var quality: VideoQuality = .auto
+    var heights: [Int] = []
+    var playingDownload = false
+    private let net = NWPathMonitor()
+    private var expensiveNetwork = false
 
     var segments: [Segment] = []
     var skipOffer: Segment?
@@ -64,6 +71,7 @@ struct QueueItem: Codable, Identifiable, Hashable {
     private var settings: AppSettings { .shared }
 
     private init() {
+        startNetworkMonitor()
         let s = AVAudioSession.sharedInstance()
         try? s.setCategory(.playback, mode: .default)
         try? s.setActive(true)
@@ -131,6 +139,7 @@ struct QueueItem: Codable, Identifiable, Hashable {
             play()
             return
         }
+        quality = defaultQuality
         queue = [QueueItem(source: .tube(v))]
         baseQueue = queue
         load(at: 0, seek: seconds)
@@ -165,7 +174,7 @@ struct QueueItem: Codable, Identifiable, Hashable {
 
         case .tube(let v):
             let dl = Downloads.shared.item(for: v.id)
-            hasVideo = !(dl?.audioOnly ?? false)
+            hasVideo = dl.map { !$0.audioOnly } ?? (quality != .audio)
             TubeStore.shared.addHistory(v)
             player.replaceCurrentItem(with: nil)
             loading = true
@@ -179,11 +188,24 @@ struct QueueItem: Codable, Identifiable, Hashable {
                     let asset: AVURLAsset
                     if let dl, let u = dl.fileURL, FileManager.default.fileExists(atPath: u.path) {
                         asset = AVURLAsset(url: u)
+                        self.playingDownload = true
+                        self.heights = []
                         Log.add("play local \(v.id)")
                     } else {
+                        self.playingDownload = false
                         let s = try await InnerTube.shared.stream(v.id)
                         if Task.isCancelled { return }
-                        asset = AVURLAsset(url: s.hls)
+                        if self.quality == .audio {
+                            asset = AVURLAsset(url: try await InnerTube.shared.audioPlaylist(s.hls))
+                            self.hasVideo = false
+                        } else {
+                            asset = AVURLAsset(url: s.hls)
+                        }
+                        Task { @MainActor in
+                            if let m = try? await InnerTube.shared.get(s.hls), self.current?.video?.id == v.id {
+                                self.heights = Self.parseHeights(m)
+                            }
+                        }
                         if s.length > 0 { self.duration = s.length }
                         // Fill in details for videos opened from a pasted link.
                         if v.title.isEmpty || v.title == "Loading…", let i = self.queue.firstIndex(where: { $0.video?.id == v.id }) {
@@ -196,6 +218,7 @@ struct QueueItem: Codable, Identifiable, Hashable {
                     }
                     let pi = AVPlayerItem(asset: asset)
                     pi.preferredForwardBufferDuration = 30
+                    pi.preferredMaximumResolution = self.quality.size
                     self.player.replaceCurrentItem(with: pi)
                     if resumeAt > 0 { await self.player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600)) }
                     if Task.isCancelled { return }
@@ -223,6 +246,40 @@ struct QueueItem: Codable, Identifiable, Hashable {
                 }
             }
         }
+    }
+
+    // MARK: quality
+
+    var defaultQuality: VideoQuality {
+        expensiveNetwork ? settings.qualityCellular : settings.qualityWifi
+    }
+
+    func startNetworkMonitor() {
+        net.pathUpdateHandler = { [weak self] p in
+            DispatchQueue.main.async { self?.expensiveNetwork = p.isExpensive }
+        }
+        net.start(queue: .global(qos: .utility))
+    }
+
+    /// Change the current video's quality. Switching to or from sound only swaps the stream at the same spot.
+    func setQuality(_ q: VideoQuality) {
+        let swap = (q == .audio) != (quality == .audio)
+        quality = q
+        guard current?.isTube == true, !playingDownload else { return }
+        if swap {
+            let wasPlaying = isPlaying
+            load(at: index, seek: time, autoplay: wasPlaying)
+        } else {
+            player.currentItem?.preferredMaximumResolution = q.size
+        }
+    }
+
+    private static func parseHeights(_ master: String) -> [Int] {
+        let re = try! NSRegularExpression(pattern: "RESOLUTION=\\d+x(\\d+)")
+        let ns = master as NSString
+        let hs = re.matches(in: master, range: NSRange(location: 0, length: ns.length))
+            .compactMap { Int(ns.substring(with: $0.range(at: 1))) }
+        return Array(Set(hs)).sorted(by: >)
     }
 
     // MARK: transport

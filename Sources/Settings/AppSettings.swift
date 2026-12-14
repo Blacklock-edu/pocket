@@ -17,6 +17,21 @@ enum DownloadQuality: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Streaming quality. Heights cap the picture (the player still drops lower if the connection can't keep up);
+/// .audio plays YouTube's sound-only stream (no video data at all).
+enum VideoQuality: String, Codable, CaseIterable, Identifiable {
+    case auto = "Auto", p2160 = "2160p", p1440 = "1440p", p1080 = "1080p", p720 = "720p", p480 = "480p",
+         p360 = "360p", p240 = "240p", p144 = "144p", audio = "Sound only"
+    var id: String { rawValue }
+    var height: Int? { rawValue.hasSuffix("p") ? Int(rawValue.dropLast()) : nil }
+    var size: CGSize {
+        guard let h = height else { return .zero }
+        return CGSize(width: (CGFloat(h) * 16 / 9).rounded(), height: CGFloat(h))
+    }
+    var label: String { self == .audio ? "Sound only" : rawValue }
+    var icon: String { self == .audio ? "headphones" : "sparkles.tv" }
+}
+
 let sbCategories: [(id: String, label: String, def: SBMode)] = [
     ("sponsor", "Sponsor", .skip), ("selfpromo", "Self-promotion", .button), ("interaction", "Interaction reminder", .skip),
     ("intro", "Intro", .button), ("outro", "Outro / end cards", .button), ("preview", "Preview / recap", .off),
@@ -38,6 +53,8 @@ let sbCategories: [(id: String, label: String, def: SBMode)] = [
     var syncHistory: Bool { didSet { d.set(syncHistory, forKey: "syncHistory") } }
     var hideWatched: Bool { didSet { d.set(hideWatched, forKey: "hideWatched") } }
     var downloadQuality: DownloadQuality { didSet { d.set(downloadQuality.rawValue, forKey: "dlQuality") } }
+    var qualityWifi: VideoQuality { didSet { d.set(qualityWifi.rawValue, forKey: "qWifi") } }
+    var qualityCellular: VideoQuality { didSet { d.set(qualityCellular.rawValue, forKey: "qCell") } }
     var sb: [String: SBMode] { didSet { d.set(sb.mapValues(\.rawValue), forKey: "sb") } }
 
     var accent: Color { Color(hex: accentHex) }
@@ -55,6 +72,8 @@ let sbCategories: [(id: String, label: String, def: SBMode)] = [
         syncHistory = d.bool(forKey: "syncHistory")
         hideWatched = d.bool(forKey: "hideWatched")
         downloadQuality = DownloadQuality(rawValue: d.string(forKey: "dlQuality") ?? "") ?? .p720
+        qualityWifi = VideoQuality(rawValue: d.string(forKey: "qWifi") ?? "") ?? .auto
+        qualityCellular = VideoQuality(rawValue: d.string(forKey: "qCell") ?? "") ?? .auto
         let saved = (d.dictionary(forKey: "sb") as? [String: String]) ?? [:]
         var m: [String: SBMode] = [:]
         for c in sbCategories { m[c.id] = SBMode(rawValue: saved[c.id] ?? "") ?? c.def }
