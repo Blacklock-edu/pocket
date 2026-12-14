@@ -102,7 +102,9 @@ struct RecordView: View {
                 // in the black space below it (at least 124 pt tall, shrinking the preview if needed).
                 let rw = W - edge - pw
                 let rx = islandLeft ? edge + pw : 0
-                let fullH = min((rw * 9 / 16).rounded(), H - reserve)
+                // Full width of the region, as it was before it moved to the top: the old black bars above
+                // and below become one bar underneath (just enough is kept for one row of buttons).
+                let fullH = min((rw * 9 / 16).rounded(), H - max(ins.bottom, 8) - 40)
                 previewFullH = fullH
                 let pvh = (fullH * CGFloat(Self.clampScale(p.previewScaleLandscape))).rounded()
                 let pvw = (pvh * 16 / 9).rounded()
@@ -346,12 +348,13 @@ struct RecordView: View {
     /// then scaled up or down to fill it.
     @ViewBuilder private func sidePanel(_ f: Frames) -> some View {
         // Keep clear of the home indicator bar: its safe-area inset plus a margin, never less than 20 pt.
-        let inset = EdgeInsets(top: 8, leading: 8, bottom: max(f.bottomInset + 8, 20), trailing: 8)
+        let inset = EdgeInsets(top: 4, leading: 8, bottom: max(f.bottomInset + 4, 16), trailing: 8)
         let w = max(f.panel.width - inset.leading - inset.trailing, 1)
         let h = max(f.panel.height - inset.top - inset.bottom, 1)
-        let row = panelSizes[true] ?? CGSize(width: 520, height: 92)
+        let row = panelSizes[true] ?? CGSize(width: 780, height: 64)
         let col = panelSizes[false] ?? CGSize(width: 140, height: 330)
-        let wide = min(w / row.width, h / row.height) >= min(w / col.width, h / col.height)
+        // Landscape always uses the single row (the bar under the picture).
+        let wide = f.landscape || min(w / row.width, h / row.height) >= min(w / col.width, h / col.height)
         let natural = wide ? row : col
         let scale = min(w / natural.width, h / natural.height, 2.2)
         Group { if wide { rowPanel } else { columnPanel } }
@@ -363,20 +366,18 @@ struct RecordView: View {
             .background(Color.black)
     }
 
+    /// Everything on one line.
     private var rowPanel: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 14) {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 BatteryView()
                 audioFormatLabel()
-                Spacer(minLength: 8)
-                if !camera.badge.isEmpty { formatMenu }
             }
-            HStack(spacing: 12) {
-                controlBar.frame(width: settings.p.voiceFollow ? 230 : 310)
-                flipButton
-                RecordButton(recording: camera.recording, armed: countdown != nil, action: recordTapped)
-                RoundIcon(systemName: "gearshape.fill") { showSettings = true }
-            }
+            if !camera.badge.isEmpty { formatMenu }
+            controlBar.frame(width: settings.p.voiceFollow ? 230 : 310)
+            flipButton
+            RecordButton(recording: camera.recording, armed: countdown != nil, action: recordTapped)
+            RoundIcon(systemName: "gearshape.fill") { showSettings = true }
         }
     }
 
